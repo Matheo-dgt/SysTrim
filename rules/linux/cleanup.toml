@@ -1,0 +1,31 @@
+# Nettoyage sûr des journaux et caches Linux
+
+[[rules]]
+id = "linux.cleanup.journald"
+name = "Limiter les journaux systemd-journald à 200 Mo"
+category = "cleanup"
+risk = "safe"
+description = "Purge les anciens logs système accumulés dans /var/log/journal au-delà de 200 Mo."
+breaks_what = "Supprime les anciens historiques de logs système (non réversible, mais sans danger pour le système)."
+estimated_ram_mb = 0
+requires_admin = true
+
+[rules.action]
+type = "cleanup"
+target = "journald_vacuum_200m"
+desired_state = "clean"
+
+[[rules]]
+id = "linux.cleanup.thumbnails"
+name = "Vider le cache de miniatures utilisateur (~/.cache/thumbnails)"
+category = "cleanup"
+risk = "safe"
+description = "Libère l'espace disque occupé par les anciennes miniatures d'images et vidéos générées par le gestionnaire de fichiers."
+breaks_what = "Les miniatures des dossiers d'images seront régénérées à la prochaine ouverture."
+estimated_ram_mb = 0
+requires_admin = false
+
+[rules.action]
+type = "cleanup"
+target = "user_thumbnails"
+desired_state = "clean"

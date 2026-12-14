@@ -1,0 +1,28 @@
+[package]
+name = "systrim"
+version = "0.1.0"
+description = "Cross-platform (Windows & Linux) declarative system optimizer with dry-run diff and atomic rollback."
+authors = ["SysTrim Contributors"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "systrim_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+sysinfo = "0.33"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+thiserror = "2"
+dirs = "6"
+
+[dev-dependencies]
+tempfile = "3"

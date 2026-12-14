@@ -1,0 +1,67 @@
+# Règles de confidentialité et télémétrie Windows 10 / 11
+
+[[rules]]
+id = "win.telemetry.diagtrack"
+name = "Désactiver la télémétrie diagnostique (DiagTrack)"
+category = "telemetry"
+risk = "safe"
+description = "Désactive le service « Expériences des utilisateurs connectés et télémétrie » qui collecte et envoie des données d'usage à Microsoft."
+breaks_what = "Empêche la participation au programme Windows Insider et l'envoi automatique de rapports d'erreurs à Microsoft."
+estimated_ram_mb = 30
+requires_admin = true
+
+[rules.action]
+type = "service"
+target = "DiagTrack"
+desired_state = "disabled"
+
+[[rules]]
+id = "win.telemetry.dmwappush"
+name = "Désactiver le routage WAP Push (dmwappushservice)"
+category = "telemetry"
+risk = "safe"
+description = "Désactive le service compagnon de télémétrie utilisé pour le routage des messages de gestion d'appareil."
+breaks_what = "Peut affecter la gestion MDM d'entreprise (Intune) sur un PC professionnel géré par une DSI."
+estimated_ram_mb = 12
+requires_admin = true
+
+[rules.action]
+type = "service"
+target = "dmwappushservice"
+desired_state = "disabled"
+
+[[rules]]
+id = "win.telemetry.advertising_id"
+name = "Désactiver l'identifiant publicitaire Windows"
+category = "telemetry"
+risk = "safe"
+description = "Empêche les applications Windows d'utiliser votre identifiant publicitaire pour personnaliser les annonces."
+breaks_what = "Aucun impact fonctionnel connu."
+estimated_ram_mb = 0
+requires_admin = false
+
+[rules.action]
+type = "registry"
+hive = "HKCU"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo"
+value_name = "Enabled"
+value_type = "dword"
+desired_value = "0"
+
+[[rules]]
+id = "win.telemetry.bing_start"
+name = "Supprimer la recherche Web Bing dans le menu Démarrer"
+category = "telemetry"
+risk = "safe"
+description = "Rend la recherche du menu Démarrer 100 % locale (plus rapide et sans requêtes envoyées à Bing à chaque frappe)."
+breaks_what = "Les résultats web n'apparaissent plus directement dans le menu Démarrer."
+estimated_ram_mb = 45
+requires_admin = false
+
+[rules.action]
+type = "registry"
+hive = "HKCU"
+path = "Software\\Policies\\Microsoft\\Windows\\Explorer"
+value_name = "DisableSearchBoxSuggestions"
+value_type = "dword"
+desired_value = "1"

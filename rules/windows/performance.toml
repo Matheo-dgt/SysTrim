@@ -1,0 +1,64 @@
+# Optimisations de performance et services optionnels Windows
+
+[[rules]]
+id = "win.perf.gamedvr"
+name = "Désactiver l'enregistrement en arrière-plan (GameDVR)"
+category = "performance"
+risk = "safe"
+description = "Coupe la capture vidéo permanente en arrière-plan de Windows pendant les sessions de jeu ou 3D."
+breaks_what = "Désactive le raccourci d'enregistrement rapide Win+Alt+G de la Xbox Game Bar."
+estimated_ram_mb = 60
+requires_admin = false
+
+[rules.action]
+type = "registry"
+hive = "HKCU"
+path = "System\\GameConfigStore"
+value_name = "GameDVR_Enabled"
+value_type = "dword"
+desired_value = "0"
+
+[[rules]]
+id = "win.services.sysmain"
+name = "Désactiver SysMain (Superfetch) sur SSD rapide"
+category = "services"
+risk = "moderate"
+description = "Arrête le préchargement prédictif d'applications en RAM, parfois source d'activité disque inutile sur les vieux PC ou certains setups SSD."
+breaks_what = "Le lancement à froid de certains gros logiciels peut être très légèrement moins rapide sur disque dur mécanique (HDD)."
+estimated_ram_mb = 180
+requires_admin = true
+
+[rules.action]
+type = "service"
+target = "SysMain"
+desired_state = "disabled"
+
+[[rules]]
+id = "win.services.wsearch"
+name = "Passer l'indexation Windows Search en démarrage manuel"
+category = "services"
+risk = "moderate"
+description = "Évite les pics CPU/disque et l'usure batterie causés par l'indexation continue des fichiers en arrière-plan."
+breaks_what = "La recherche dans le contenu interne des fichiers de l'Explorateur et Outlook devient plus lente."
+estimated_ram_mb = 90
+requires_admin = true
+
+[rules.action]
+type = "service"
+target = "WSearch"
+desired_state = "manual"
+
+[[rules]]
+id = "win.services.spooler"
+name = "Désactiver le Spouleur d'impression (sans imprimante)"
+category = "services"
+risk = "breaking"
+description = "Coupe le service de gestion des files d'impression si ce poste n'imprime jamais."
+breaks_what = "BLOQUE toutes les imprimantes physiques ET l'imprimante virtuelle « Microsoft Print to PDF »."
+estimated_ram_mb = 25
+requires_admin = true
+
+[rules.action]
+type = "service"
+target = "Spooler"
+desired_state = "disabled"

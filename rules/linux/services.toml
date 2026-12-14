@@ -1,0 +1,61 @@
+# Services systemd souvent inutiles sur un poste bureautique / dev Linux
+
+[[rules]]
+id = "linux.services.modemmanager"
+name = "Désactiver ModemManager"
+category = "services"
+risk = "safe"
+description = "Désactive le démon de gestion des modems cellulaires 4G/5G/WWAN sur les machines sans carte SIM."
+breaks_what = "Empêche l'utilisation d'une carte SIM intégrée ou d'une clé USB 4G/5G (sans impact sur le Wi-Fi ni le partage de connexion smartphone USB)."
+estimated_ram_mb = 20
+requires_admin = true
+
+[rules.action]
+type = "service"
+target = "ModemManager.service"
+desired_state = "disabled"
+
+[[rules]]
+id = "linux.services.avahi"
+name = "Désactiver Avahi (mDNS / découverte réseau local)"
+category = "services"
+risk = "moderate"
+description = "Désactive la découverte automatique d'appareils locaux (.local) si vous n'utilisez pas AirPrint ou de partage local mDNS."
+breaks_what = "Empêche la résolution automatique des noms `.local` et la découverte automatique d'imprimantes réseau / Chromecast locaux."
+estimated_ram_mb = 15
+requires_admin = true
+
+[rules.action]
+type = "service"
+target = "avahi-daemon.service"
+desired_state = "disabled"
+
+[[rules]]
+id = "linux.services.cups"
+name = "Désactiver CUPS (impression) sur un poste sans imprimante"
+category = "services"
+risk = "breaking"
+description = "Arrête le serveur d'impression local CUPS ainsi que sa détection réseau."
+breaks_what = "BLOQUE totalement l'impression locale et réseau sur le poste."
+estimated_ram_mb = 35
+requires_admin = true
+
+[rules.action]
+type = "service"
+target = "cups.service"
+desired_state = "disabled"
+
+[[rules]]
+id = "linux.services.bluetooth"
+name = "Désactiver le service Bluetooth (PC fixe sans Bluetooth)"
+category = "services"
+risk = "breaking"
+description = "Empêche le chargement du démon BlueZ au démarrage si la machine n'utilise aucun périphérique Bluetooth."
+breaks_what = "BLOQUE tous les casques, souris, claviers et manettes Bluetooth."
+estimated_ram_mb = 18
+requires_admin = true
+
+[rules.action]
+type = "service"
+target = "bluetooth.service"
+desired_state = "disabled"

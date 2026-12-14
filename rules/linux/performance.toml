@@ -1,0 +1,46 @@
+# Optimisations noyau (sysctl) et performances poste de travail Linux
+
+[[rules]]
+id = "linux.perf.swappiness"
+name = "Réduire vm.swappiness à 10 (privilégier la RAM)"
+category = "performance"
+risk = "safe"
+description = "Indique au noyau Linux d'utiliser en priorité la RAM physique avant d'écrire sur le swap disque, rendant le bureau plus réactif."
+breaks_what = "Aucun risque connu sur un poste disposant de 8 Go de RAM ou plus."
+estimated_ram_mb = 0
+requires_admin = true
+
+[rules.action]
+type = "sysctl"
+target = "vm.swappiness"
+desired_value = "10"
+
+[[rules]]
+id = "linux.perf.vfs_cache_pressure"
+name = "Optimiser vm.vfs_cache_pressure à 50"
+category = "performance"
+risk = "safe"
+description = "Conserve plus longtemps en cache mémoire les métadonnées de fichiers et répertoires (très utile pour les dépôts Git et IDE)."
+breaks_what = "Utilise légèrement plus de cache RAM (libéré automatiquement dès qu'une application en a besoin)."
+estimated_ram_mb = 0
+requires_admin = true
+
+[rules.action]
+type = "sysctl"
+target = "vm.vfs_cache_pressure"
+desired_value = "50"
+
+[[rules]]
+id = "linux.perf.inotify_watches"
+name = "Augmenter fs.inotify.max_user_watches (524288)"
+category = "performance"
+risk = "safe"
+description = "Évite l'erreur ENOSPC sur les outils de dev modernes (Vite, VS Code, Rust Analyzer, Docker) surveillant de nombreux fichiers."
+breaks_what = "Aucun impact négatif (quelques kilo-octets supplémentaires par watcher actif)."
+estimated_ram_mb = 0
+requires_admin = true
+
+[rules.action]
+type = "sysctl"
+target = "fs.inotify.max_user_watches"
+desired_value = "524288"

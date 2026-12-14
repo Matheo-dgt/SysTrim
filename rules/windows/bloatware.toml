@@ -1,0 +1,64 @@
+# Applications préinstallées (AppX) rarement utiles sur Windows 11
+
+[[rules]]
+id = "win.bloatware.bing_news"
+name = "Supprimer Microsoft News (BingNews)"
+category = "bloatware"
+risk = "safe"
+description = "Désinstalle l'application d'actualités préinstallée et ses actualisations en arrière-plan."
+breaks_what = "Supprime l'app Microsoft News (réinstallable gratuitement sur le Microsoft Store)."
+estimated_ram_mb = 25
+requires_admin = false
+
+[rules.action]
+type = "appx"
+target = "Microsoft.BingNews"
+desired_state = "absent"
+
+[[rules]]
+id = "win.bloatware.clipchamp"
+name = "Supprimer Clipchamp"
+category = "bloatware"
+risk = "safe"
+description = "Désinstalle l'éditeur vidéo web préinstallé Clipchamp."
+breaks_what = "Supprime Clipchamp (réinstallable via le Microsoft Store si besoin)."
+estimated_ram_mb = 20
+requires_admin = false
+
+[rules.action]
+type = "appx"
+target = "Clipchamp.Clipchamp"
+desired_state = "absent"
+
+[[rules]]
+id = "win.bloatware.solitaire"
+name = "Supprimer Microsoft Solitaire Collection"
+category = "bloatware"
+risk = "safe"
+description = "Désinstalle la suite de jeux Solitaire préinstallée sur Windows."
+breaks_what = "Supprime le jeu Solitaire (réinstallable sur le Microsoft Store)."
+estimated_ram_mb = 15
+requires_admin = false
+
+[rules.action]
+type = "appx"
+target = "Microsoft.MicrosoftSolitaireCollection"
+desired_state = "absent"
+
+[[rules]]
+id = "win.bloatware.widgets"
+name = "Désactiver le panneau Widgets Windows 11"
+category = "bloatware"
+risk = "safe"
+description = "Empêche le chargement permanent en arrière-plan du moteur WebView2 dédié aux Widgets et actualités."
+breaks_what = "Masque l'icône météo/actualités en bas à gauche de la barre des tâches."
+estimated_ram_mb = 120
+requires_admin = false
+
+[rules.action]
+type = "registry"
+hive = "HKCU"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+value_name = "TaskbarDa"
+value_type = "dword"
+desired_value = "0"

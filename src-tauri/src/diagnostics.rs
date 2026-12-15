@@ -568,7 +568,7 @@ fn collect_linux_events(days: u32) -> Result<Vec<RawLogEvent>, String> {
             .get("__REALTIME_TIMESTAMP")
             .and_then(|v| v.as_str())
             .and_then(|us| us.parse::<i64>().ok())
-            .and_then(|us| DateTime::from_timestamp_micros(us))
+            .and_then(DateTime::from_timestamp_micros)
             .map(|dt| dt.to_rfc3339())
             .unwrap_or_else(|| Utc::now().to_rfc3339());
 

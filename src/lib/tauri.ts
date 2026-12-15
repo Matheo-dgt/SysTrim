@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ActionSpec,
+  AiConfig,
+  AiDiagnosisReport,
   ApplyReport,
+  DiagnosticDigest,
   DiffItem,
   RuleStatus,
   Snapshot,
@@ -390,5 +393,231 @@ export async function rollbackSnapshot(snapshotId: string): Promise<ApplyReport>
     applied_count: count,
     skipped_count: 0,
     errors: [],
+  };
+}
+
+export async function scanDiagnostics(days: number): Promise<DiagnosticDigest> {
+  if (isTauriRuntime()) {
+    return invoke<DiagnosticDigest>("scan_diagnostics", { days });
+  }
+
+  const now = new Date().toISOString();
+  if (mockOs === "windows") {
+    return {
+      generated_at: now,
+      os_family: "windows",
+      days_analyzed: days,
+      raw_event_count: 1482,
+      cluster_count: 4,
+      ignored_noise_count: 1320,
+      pii_redacted: true,
+      ghost_entries: [
+        {
+          location: "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+          name: "OldPrinterUpdater",
+          missing_target: "C:\\Program Files\\OldPrinter\\updater.exe",
+        },
+      ],
+      clusters: [
+        {
+          signature: "nvlddmkm#153:The description for Event ID <N> cannot be found",
+          source: "nvlddmkm",
+          event_id: 153,
+          level: "Error",
+          count: 4,
+          first_seen: "2026-12-03T18:12:00Z",
+          last_seen: "2026-12-14T21:05:00Z",
+          sample_message:
+            "Le pilote d'affichage nvlddmkm ne répondait plus et a été récupéré avec succès.",
+          severity: "warning",
+          known_noise: false,
+          noise_reason: null,
+        },
+        {
+          signature: "Microsoft-Windows-Diagnostics-Performance#100:Windows a démarré",
+          source: "Microsoft-Windows-Diagnostics-Performance",
+          event_id: 100,
+          level: "Warning",
+          count: 12,
+          first_seen: "2026-12-01T08:02:00Z",
+          last_seen: "2026-12-15T08:40:00Z",
+          sample_message:
+            "Dégradation du temps de démarrage (+8400 ms) liée à un agent tiers en arrière-plan (C:\\Users\\<USER>\\AppData\\Local\\...).",
+          severity: "warning",
+          known_noise: false,
+          noise_reason: null,
+        },
+        {
+          signature: "Service Control Manager#7031:Le service PrintHelper s'est terminé",
+          source: "Service Control Manager",
+          event_id: 7031,
+          level: "Error",
+          count: 146,
+          first_seen: "2026-12-02T09:00:00Z",
+          last_seen: "2026-12-15T09:00:00Z",
+          sample_message:
+            "Le service PrintHelper s'est terminé de manière inattendue. Cela s'est produit 146 fois.",
+          severity: "warning",
+          known_noise: false,
+          noise_reason: null,
+        },
+        {
+          signature: "Microsoft-Windows-DistributedCOM#10016:Permission DCOM",
+          source: "Microsoft-Windows-DistributedCOM",
+          event_id: 10016,
+          level: "Warning",
+          count: 1320,
+          first_seen: "2026-11-16T07:00:00Z",
+          last_seen: "2026-12-15T09:15:00Z",
+          sample_message:
+            "Les paramètres d'autorisation propres à l'application n'accordent pas l'autorisation Activation locale.",
+          severity: "noise",
+          known_noise: true,
+          noise_reason:
+            "Événement Windows 10016 bénin et documenté par Microsoft (permissions DCOM).",
+        },
+      ],
+      heuristic_findings: [
+        {
+          title: "Réinitialisations du pilote graphique (GPU TDR)",
+          severity: "warning",
+          category: "Pilote GPU",
+          root_cause:
+            "Le pilote de la carte graphique a cessé de répondre 4 fois sur la période et a été réinitialisé par Windows.",
+          evidence: "nvlddmkm (4 occurrences)",
+          recommended_steps: [
+            "Effectuez une réinstallation propre du pilote GPU.",
+            "Désactivez GameDVR en arrière-plan via SysTrim.",
+          ],
+          suggested_rule_id: "win.perf.gamedvr",
+        },
+        {
+          title: "Erreur répétitive en boucle : Service Control Manager",
+          severity: "warning",
+          category: "Service en boucle",
+          root_cause:
+            "Le service PrintHelper plante en boucle en arrière-plan (146 fois), consommant CPU et batterie.",
+          evidence: "146 occurrences détectées",
+          recommended_steps: [
+            "Vérifiez si l'imprimante/logiciel associé est encore utilisé.",
+            "Désactivez le service ou désinstallez l'utilitaire fautif.",
+          ],
+          suggested_rule_id: null,
+        },
+        {
+          title: "1 entrée de démarrage « fantôme » détectée",
+          severity: "warning",
+          category: "Fichiers & Démarrage",
+          root_cause:
+            "Un programme désinstallé a laissé une clé de démarrage pointant vers un exécutable absent.",
+          evidence: "OldPrinterUpdater -> C:\\Program Files\\OldPrinter\\updater.exe",
+          recommended_steps: [
+            "Supprimez cette entrée orpheline pour accélérer l'ouverture de session.",
+          ],
+          suggested_rule_id: null,
+        },
+      ],
+    };
+  }
+
+  return {
+    generated_at: now,
+    os_family: "linux",
+    days_analyzed: days,
+    raw_event_count: 412,
+    cluster_count: 2,
+    ignored_noise_count: 0,
+    pii_redacted: true,
+    ghost_entries: [
+      {
+        location: "~/.config/autostart",
+        name: "old-sync-agent.desktop",
+        missing_target: "/usr/bin/old-sync-agent",
+      },
+    ],
+    clusters: [
+      {
+        signature: "kernel:inotify watch limit reached",
+        source: "kernel",
+        event_id: null,
+        level: "Warning",
+        count: 38,
+        first_seen: "2026-12-05T10:12:00Z",
+        last_seen: "2026-12-15T09:05:00Z",
+        sample_message:
+          "fs.inotify.max_user_watches limit reached by /home/<USER>/.vscode/...",
+        severity: "warning",
+        known_noise: false,
+        noise_reason: null,
+      },
+      {
+        signature: "ModemManager.service:failed to probe modem",
+        source: "ModemManager.service",
+        event_id: null,
+        level: "Warning",
+        count: 374,
+        first_seen: "2026-11-20T08:00:00Z",
+        last_seen: "2026-12-15T08:30:00Z",
+        sample_message: "Couldn't check support for device: not supported by any plugin",
+        severity: "info",
+        known_noise: false,
+        noise_reason: null,
+      },
+    ],
+    heuristic_findings: [
+      {
+        title: "Erreur répétitive en boucle : kernel (inotify)",
+        severity: "warning",
+        category: "Performance / Dev",
+        root_cause:
+          "La limite système fs.inotify.max_user_watches est saturée par vos IDE et outils de build.",
+        evidence: "38 occurrences détectées dans journalctl",
+        recommended_steps: [
+          "Appliquez la règle SysTrim « Augmenter fs.inotify.max_user_watches (524288) ».",
+        ],
+        suggested_rule_id: "linux.perf.inotify_watches",
+      },
+    ],
+  };
+}
+
+export async function analyzeDiagnosticsAi(
+  digest: DiagnosticDigest,
+  config: AiConfig
+): Promise<AiDiagnosisReport> {
+  if (isTauriRuntime()) {
+    return invoke<AiDiagnosisReport>("analyze_diagnostics_ai", { digest, config });
+  }
+
+  // Simulation réaliste en mode preview navigateur
+  await new Promise((r) => setTimeout(r, 700));
+  return {
+    provider_used:
+      config.provider === "ollama"
+        ? "Ollama (Local — Preview)"
+        : "API OpenAI-compatible (Preview)",
+    model_used: config.model,
+    summary: `Analyse terminée sur ${digest.raw_event_count} événements bruts compressés en ${digest.cluster_count} signatures (${digest.ignored_noise_count} bruits bénins écartés). Aucun risque matériel critique immédiat, mais 2 sources concrètes de ralentissement ont été isolées.`,
+    findings: [
+      ...digest.heuristic_findings,
+      {
+        title: "Synthèse IA : priorité d'action recommandée",
+        severity: "info",
+        category: "Plan d'action",
+        root_cause:
+          "La combinaison d'un service qui redémarre en boucle et d'une entrée fantôme explique l'essentiel du bruit CPU au démarrage.",
+        evidence: `Basé sur le résumé anonymisé (${digest.days_analyzed} derniers jours).`,
+        recommended_steps: [
+          "1. Nettoyez les entrées fantômes au démarrage.",
+          "2. Appliquez les règles sûres recommandées dans l'onglet Règles (avec snapshot automatique).",
+          "3. Relancez un scan dans 7 jours pour confirmer la disparition des erreurs.",
+        ],
+        suggested_rule_id:
+          digest.os_family === "windows"
+            ? "win.bloatware.widgets"
+            : "linux.services.modemmanager",
+      },
+    ],
+    raw_response: null,
   };
 }

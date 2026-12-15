@@ -82,3 +82,65 @@ export interface SystemInfo {
   process_count: number;
   is_elevated: boolean;
 }
+
+export type Severity = "critical" | "warning" | "info" | "noise";
+
+export interface LogCluster {
+  signature: string;
+  source: string;
+  event_id: number | null;
+  level: string;
+  count: number;
+  first_seen: string;
+  last_seen: string;
+  sample_message: string;
+  severity: Severity;
+  known_noise: boolean;
+  noise_reason: string | null;
+}
+
+export interface GhostEntry {
+  location: string;
+  name: string;
+  missing_target: string;
+}
+
+export interface DiagnosticFinding {
+  title: string;
+  severity: Severity;
+  category: string;
+  root_cause: string;
+  evidence: string;
+  recommended_steps: string[];
+  suggested_rule_id: string | null;
+}
+
+export interface DiagnosticDigest {
+  generated_at: string;
+  os_family: string;
+  days_analyzed: number;
+  raw_event_count: number;
+  cluster_count: number;
+  ignored_noise_count: number;
+  pii_redacted: boolean;
+  clusters: LogCluster[];
+  ghost_entries: GhostEntry[];
+  heuristic_findings: DiagnosticFinding[];
+}
+
+export type AiProvider = "ollama" | "openai_compatible";
+
+export interface AiConfig {
+  provider: AiProvider;
+  endpoint: string;
+  model: string;
+  api_key: string | null;
+}
+
+export interface AiDiagnosisReport {
+  provider_used: string;
+  model_used: string;
+  summary: string;
+  findings: DiagnosticFinding[];
+  raw_response: string | null;
+}

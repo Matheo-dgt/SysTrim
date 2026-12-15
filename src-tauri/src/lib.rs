@@ -1,7 +1,12 @@
+mod diagnostics;
 mod models;
 mod platform;
 mod rules_loader;
 mod snapshot;
+
+use diagnostics::{
+    analyze_with_ai, collect_system_diagnostics, AiConfig, AiDiagnosisReport, DiagnosticDigest,
+};
 
 use models::{ApplyReport, DiffItem, RuleStatus, Snapshot, SnapshotEntry, SystemInfo};
 use platform::{current_backend, current_os_family};
@@ -176,6 +181,19 @@ fn rollback_snapshot(snapshot_id: String) -> Result<ApplyReport, String> {
     })
 }
 
+#[tauri::command]
+fn scan_diagnostics(days: u32) -> Result<DiagnosticDigest, String> {
+    collect_system_diagnostics(days)
+}
+
+#[tauri::command]
+async fn analyze_diagnostics_ai(
+    digest: DiagnosticDigest,
+    config: AiConfig,
+) -> Result<AiDiagnosisReport, String> {
+    analyze_with_ai(digest, config).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -186,6 +204,8 @@ pub fn run() {
             apply_rules,
             list_snapshots,
             rollback_snapshot,
+            scan_diagnostics,
+            analyze_diagnostics_ai,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SysTrim Tauri application");

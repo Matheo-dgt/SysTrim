@@ -9,8 +9,10 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
+  Stethoscope,
   Terminal,
 } from "lucide-react";
+import { DiagnosticsView } from "./components/DiagnosticsView";
 import { DryRunModal } from "./components/DryRunModal";
 import { RuleCard } from "./components/RuleCard";
 import { SnapshotsView } from "./components/SnapshotsView";
@@ -32,7 +34,7 @@ import type {
   SystemInfo,
 } from "./types/systrim";
 
-type ActiveTab = "rules" | "snapshots";
+type ActiveTab = "rules" | "diagnostics" | "snapshots";
 
 const CATEGORIES: { id: RuleCategory | "all"; label: string }[] = [
   { id: "all", label: "Toutes" },
@@ -346,6 +348,17 @@ export default function App() {
               Règles ({rules.length})
             </button>
             <button
+              onClick={() => setTab("diagnostics")}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
+                tab === "diagnostics"
+                  ? "bg-slate-800 text-white"
+                  : "text-slate-400 hover:bg-slate-900 hover:text-slate-200"
+              }`}
+            >
+              <Stethoscope className="h-4 w-4 text-emerald-400" />
+              Diagnostic Logs & IA
+            </button>
+            <button
               onClick={() => setTab("snapshots")}
               className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
                 tab === "snapshots"
@@ -416,6 +429,21 @@ export default function App() {
                 />
               ))}
             </div>
+          </div>
+        ) : tab === "diagnostics" ? (
+          <div className="mt-5">
+            <DiagnosticsView
+              onJumpToRule={(ruleId) => {
+                setSelectedIds((prev) =>
+                  prev.includes(ruleId) ? prev : [...prev, ruleId]
+                );
+                setCategoryFilter("all");
+                setTab("rules");
+                setBanner(
+                  `Règle « ${ruleId} » sélectionnée. Cliquez sur Dry-Run pour prévisualiser avant d'appliquer.`
+                );
+              }}
+            />
           </div>
         ) : (
           <div className="mt-5">

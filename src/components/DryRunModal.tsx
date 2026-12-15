@@ -1,5 +1,8 @@
-import { ArrowRight, Play, ShieldAlert, X } from "lucide-react";
+import { useEffect } from "react";
+import { ArrowRight, ShieldAlert, X } from "lucide-react";
 import type { DiffItem } from "../types/systrim";
+import { Badge } from "./ui/Badge";
+import { Button } from "./ui/Button";
 
 interface DryRunModalProps {
   diffs: DiffItem[];
@@ -16,60 +19,88 @@ export function DryRunModal({
 }: DryRunModalProps) {
   const activeChanges = diffs.filter((d) => d.will_change);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !applying) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [applying, onClose]);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="dry-run-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !applying) onClose();
+      }}
+    >
+      <div className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-[12px] border border-line-strong bg-surface shadow-xl">
+        <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-100">
-              Aperçu Dry-Run (Diff avant exécution)
+            <h2
+              id="dry-run-title"
+              className="text-base font-semibold text-ink"
+            >
+              Prévisualisation avant application
             </h2>
-            <p className="text-xs text-slate-400">
-              Un snapshot JSON sera sauvegardé automatiquement avant toute
-              modification pour permettre un rollback en 1 clic.
+            <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+              Un point de restauration JSON sera enregistré avant la première
+              modification pour permettre un retour arrière complet.
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            disabled={applying}
+            aria-label="Fermer la fenêtre de prévisualisation"
+            className="rounded-md p-1.5 text-ink-muted hover:bg-recessed hover:text-ink disabled:opacity-40"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-3 overflow-y-auto p-6">
+        <div className="flex-1 divide-y divide-line overflow-y-auto">
           {activeChanges.length === 0 ? (
-            <p className="text-center text-sm text-slate-400">
-              Toutes les règles sélectionnées sont déjà dans l&apos;état souhaité.
-            </p>
+            <div className="px-6 py-10 text-sm text-ink-muted">
+              Tous les éléments sélectionnés sont déjà dans l&apos;état cible.
+              Aucune modification ne sera écrite.
+            </div>
           ) : (
             activeChanges.map((item) => (
-              <div
-                key={item.rule_id}
-                className="rounded-xl border border-slate-800 bg-slate-950/70 p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-slate-100">
+              <div key={item.rule_id} className="px-6 py-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-sm font-semibold text-ink">
                     {item.rule_name}
                   </span>
-                  <span className="font-mono text-xs text-slate-400">
+                  <span className="font-mono text-xs text-ink-subtle">
                     {item.target}
                   </span>
                 </div>
 
-                <div className="mt-2.5 flex items-center gap-2 font-mono text-xs">
-                  <span className="rounded bg-rose-500/15 px-2 py-0.5 text-rose-300">
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <Badge tone="danger" mono>
                     {item.before}
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5 text-slate-500" />
-                  <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
+                  </Badge>
+                  <ArrowRight
+                    className="h-3.5 w-3.5 text-ink-subtle"
+                    aria-hidden="true"
+                  />
+                  <Badge tone="safe" mono>
                     {item.after}
-                  </span>
+                  </Badge>
                 </div>
 
                 {item.risk !== "safe" && (
-                  <div className="mt-2.5 flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <div className="mt-3 flex items-start gap-2 rounded-md border border-warn/25 bg-warn-soft px-3 py-2 text-xs text-warn">
+                    <ShieldAlert
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
                     <span>{item.breaks_what}</span>
                   </div>
                 )}
@@ -78,24 +109,25 @@ export function DryRunModal({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-3 border-t border-slate-800 px-6 py-4">
-          <button
-            onClick={onClose}
-            disabled={applying}
-            className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:bg-slate-800"
-          >
-            Annuler
-          </button>
-          <button
-            onClick={onConfirm}
-            disabled={applying || activeChanges.length === 0}
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Play className="h-4 w-4" />
-            {applying
-              ? "Application en cours..."
-              : `Sauvegarder le snapshot & appliquer (${activeChanges.length})`}
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-chassis/60 px-6 py-3.5">
+          <span className="text-xs text-ink-muted tabular-nums">
+            {activeChanges.length} modification(s) prête(s)
+          </span>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={onClose} disabled={applying}>
+              Annuler
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={onConfirm}
+              disabled={applying || activeChanges.length === 0}
+            >
+              {applying
+                ? "Application en cours..."
+                : "Enregistrer le point et appliquer"}
+            </Button>
+          </div>
         </div>
       </div>
     </div>

@@ -1,11 +1,12 @@
 import {
   AlertTriangle,
-  CheckCircle2,
+  Check,
   Lock,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
 import type { RiskLevel, RuleStatus } from "../types/systrim";
+import { Badge, type BadgeTone } from "./ui/Badge";
 
 interface RuleCardProps {
   rule: RuleStatus;
@@ -13,97 +14,100 @@ interface RuleCardProps {
   onToggle: (id: string) => void;
 }
 
-const RISK_BADGE: Record<
+const RISK_CONFIG: Record<
   RiskLevel,
-  { label: string; classes: string; icon: typeof ShieldCheck }
+  { label: string; tone: BadgeTone; icon: typeof ShieldCheck }
 > = {
-  safe: {
-    label: "Sûr",
-    classes: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-    icon: ShieldCheck,
-  },
-  moderate: {
-    label: "Modéré",
-    classes: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-    icon: AlertTriangle,
-  },
-  breaking: {
-    label: "Attention",
-    classes: "bg-rose-500/15 text-rose-300 border-rose-500/30",
-    icon: ShieldAlert,
-  },
+  safe: { label: "Sûr", tone: "safe", icon: ShieldCheck },
+  moderate: { label: "Modéré", tone: "warn", icon: AlertTriangle },
+  breaking: { label: "Attention", tone: "danger", icon: ShieldAlert },
 };
 
 export function RuleCard({ rule, selected, onToggle }: RuleCardProps) {
-  const badge = RISK_BADGE[rule.risk];
-  const RiskIcon = badge.icon;
+  const risk = RISK_CONFIG[rule.risk];
+  const RiskIcon = risk.icon;
+  const checkboxId = `rule-${rule.id}`;
 
   return (
     <div
-      onClick={() => !rule.already_applied && onToggle(rule.id)}
-      className={`group rounded-xl border p-4 transition-all ${
+      className={`border-b border-line last:border-b-0 transition-colors ${
         rule.already_applied
-          ? "border-slate-800/80 bg-slate-900/40 opacity-75"
+          ? "bg-chassis/45"
           : selected
-            ? "cursor-pointer border-emerald-500/70 bg-emerald-950/20 shadow-sm shadow-emerald-950/50"
-            : "cursor-pointer border-slate-800 bg-slate-900/70 hover:border-slate-700 hover:bg-slate-900"
+            ? "bg-cobalt-soft/75"
+            : "bg-surface hover:bg-chassis/40"
       }`}
     >
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <input
-            type="checkbox"
-            checked={selected || rule.already_applied}
-            disabled={rule.already_applied}
-            onChange={() => onToggle(rule.id)}
-            onClick={(e) => e.stopPropagation()}
-            className="mt-1 h-4 w-4 rounded border-slate-600 bg-slate-800 accent-emerald-500 disabled:opacity-50"
-          />
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="font-medium text-slate-100">{rule.name}</h3>
+      <label
+        htmlFor={checkboxId}
+        className={`flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6 sm:px-5 ${
+          rule.already_applied ? "cursor-default" : "cursor-pointer"
+        }`}
+      >
+        <div className="flex items-start gap-3.5">
+          <div className="pt-0.5">
+            {rule.already_applied ? (
               <span
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${badge.classes}`}
+                aria-label="Règle déjà appliquée"
+                className="flex h-4 w-4 items-center justify-center rounded border border-safe/30 bg-safe-soft text-safe"
               >
-                <RiskIcon className="h-3 w-3" />
-                {badge.label}
+                <Check className="h-3 w-3" aria-hidden="true" />
               </span>
+            ) : (
+              <input
+                id={checkboxId}
+                type="checkbox"
+                checked={selected}
+                onChange={() => onToggle(rule.id)}
+                className="h-4 w-4 rounded border-line-strong text-cobalt accent-cobalt"
+              />
+            )}
+          </div>
+
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`text-sm font-semibold ${
+                  rule.already_applied ? "text-ink-muted" : "text-ink"
+                }`}
+              >
+                {rule.name}
+              </span>
+              <Badge tone={risk.tone}>
+                <RiskIcon className="h-3 w-3" aria-hidden="true" />
+                {risk.label}
+              </Badge>
               {rule.requires_admin && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-xs text-slate-300">
-                  <Lock className="h-3 w-3" />
-                  Admin / Root
-                </span>
+                <Badge tone="neutral">
+                  <Lock className="h-3 w-3" aria-hidden="true" />
+                  Admin
+                </Badge>
               )}
-              {rule.already_applied && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-300">
-                  <CheckCircle2 className="h-3 w-3" />
-                  Déjà appliqué
-                </span>
-              )}
+              {rule.already_applied && <Badge tone="safe">Appliquée</Badge>}
             </div>
 
-            <p className="mt-1.5 text-sm text-slate-400">{rule.description}</p>
+            <p className="mt-1.5 max-w-[70ch] text-sm leading-relaxed text-ink-muted">
+              {rule.description}
+            </p>
 
-            <div className="mt-3 rounded-lg border border-slate-800/90 bg-slate-950/60 px-3 py-2 text-xs text-slate-300">
-              <span className="font-semibold text-slate-200">
-                Ce que ça peut casser :{" "}
-              </span>
+            <p className="mt-2 max-w-[70ch] text-xs leading-relaxed text-ink-subtle">
+              <span className="font-medium text-ink-muted">Impact connu : </span>
               {rule.breaks_what}
-            </div>
+            </p>
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-col items-end gap-1.5 text-right">
-          <span className="rounded-md border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-300">
-            état : {rule.current_state}
-          </span>
+        <div className="flex shrink-0 items-center gap-2 pl-7 sm:flex-col sm:items-end sm:gap-1.5 sm:pl-0">
+          <Badge tone="neutral" mono>
+            {rule.current_state}
+          </Badge>
           {rule.estimated_ram_mb > 0 && (
-            <span className="font-mono text-xs text-emerald-400">
-              ~{rule.estimated_ram_mb} Mo RAM
+            <span className="font-mono text-xs text-safe tabular-nums">
+              ~{rule.estimated_ram_mb} Mo
             </span>
           )}
         </div>
-      </div>
+      </label>
     </div>
   );
 }

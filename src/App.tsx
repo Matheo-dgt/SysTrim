@@ -7,15 +7,22 @@ import {
   History,
   Laptop,
   RefreshCw,
+  Search,
   ShieldCheck,
   SlidersHorizontal,
   Stethoscope,
   Terminal,
+  X,
 } from "lucide-react";
 import { DiagnosticsView } from "./components/DiagnosticsView";
 import { DryRunModal } from "./components/DryRunModal";
 import { RuleCard } from "./components/RuleCard";
 import { SnapshotsView } from "./components/SnapshotsView";
+import { Badge } from "./components/ui/Badge";
+import { Button } from "./components/ui/Button";
+import { EmptyState } from "./components/ui/EmptyState";
+import { Panel } from "./components/ui/Panel";
+import { ToastBanner } from "./components/ui/ToastBanner";
 import {
   applyRules,
   getSystemInfo,
@@ -28,6 +35,7 @@ import {
 } from "./lib/tauri";
 import type {
   DiffItem,
+  RiskLevel,
   RuleCategory,
   RuleStatus,
   Snapshot,
@@ -39,11 +47,36 @@ type ActiveTab = "rules" | "diagnostics" | "snapshots";
 const CATEGORIES: { id: RuleCategory | "all"; label: string }[] = [
   { id: "all", label: "Toutes" },
   { id: "telemetry", label: "Télémétrie" },
-  { id: "bloatware", label: "Bloatware" },
+  { id: "bloatware", label: "Applications" },
   { id: "services", label: "Services" },
   { id: "performance", label: "Performance" },
   { id: "cleanup", label: "Nettoyage" },
 ];
+
+const RISK_FILTERS: { id: RiskLevel | "all"; label: string }[] = [
+  { id: "all", label: "Tous niveaux" },
+  { id: "safe", label: "Sûr" },
+  { id: "moderate", label: "Modéré" },
+  { id: "breaking", label: "Attention" },
+];
+
+const TAB_META: Record<ActiveTab, { title: string; subtitle: string }> = {
+  rules: {
+    title: "Règles d'optimisation",
+    subtitle:
+      "Sélectionnez les réglages à auditer. Chaque modification est prévisualisée puis sauvegardée avant écriture.",
+  },
+  diagnostics: {
+    title: "Diagnostic système et IA",
+    subtitle:
+      "Inspectez vos journaux d'erreurs récents et vos entrées de démarrage pour isoler la cause des ralentissements.",
+  },
+  snapshots: {
+    title: "Points de restauration",
+    subtitle:
+      "Historique complet des modifications appliquées par SysTrim, avec retour arrière en un clic.",
+  },
+};
 
 export default function App() {
   const [tab, setTab] = useState<ActiveTab>("rules");
@@ -54,10 +87,15 @@ export default function App() {
   const [categoryFilter, setCategoryFilter] = useState<RuleCategory | "all">(
     "all"
   );
+  const [riskFilter, setRiskFilter] = useState<RiskLevel | "all">("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [previewOs, setPreviewOs] = useState<"windows" | "linux">("windows");
   const [diffItems, setDiffItems] = useState<DiffItem[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [banner, setBanner] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    message: string;
+    tone: "success" | "error";
+  } | null>(null);
 
   const inTauri = isTauriRuntime();
 
@@ -73,7 +111,10 @@ export default function App() {
       setRules(loadedRules);
       setSnapshots(loadedSnaps);
     } catch (err) {
-      setBanner(`Erreur de lecture système : ${String(err)}`);
+      setNotice({
+        tone: "error",
+        message: `Impossible de lire l'état du système : ${String(err)}`,
+      });
     } finally {
       setBusy(false);
     }
@@ -88,6 +129,8 @@ export default function App() {
     setPreviewOs(nextOs);
     setSelectedIds([]);
     setCategoryFilter("all");
+    setRiskFilter("all");
+    setSearchQuery("");
     void refreshAll();
   };
 
@@ -111,7 +154,10 @@ export default function App() {
       const diffs = await previewDiff(selectedIds);
       setDiffItems(diffs);
     } catch (err) {
-      setBanner(`Impossible de calculer le diff : ${String(err)}`);
+      setNotice({
+        tone: "error",
+        message: `Impossible de calculer la prévisualisation : ${String(err)}`,
+      });
     } finally {
       setBusy(false);
     }
@@ -125,16 +171,21 @@ export default function App() {
       setSelectedIds([]);
       await refreshAll();
       if (report.errors.length > 0) {
-        setBanner(
-          `${report.applied_count} règle(s) appliquée(s), ${report.errors.length} erreur(s) : ${report.errors[0]}`
-        );
+        setNotice({
+          tone: "error",
+          message: `${report.applied_count} règle(s) appliquée(s), ${report.errors.length} erreur(s) : ${report.errors[0]}`,
+        });
       } else {
-        setBanner(
-          `${report.applied_count} règle(s) appliquée(s) avec succès. Snapshot sauvegardé.`
-        );
+        setNotice({
+          tone: "success",
+          message: `${report.applied_count} règle(s) appliquée(s). Point de restauration enregistré.`,
+        });
       }
     } catch (err) {
-      setBanner(`Échec d'application : ${String(err)}`);
+      setNotice({
+        tone: "error",
+        message: `Échec lors de l'application : ${String(err)}`,
+      });
     } finally {
       setBusy(false);
     }
@@ -145,13 +196,22 @@ export default function App() {
     try {
       const report = await rollbackSnapshot(snapshotId);
       await refreshAll();
-      setBanner(
+      setNotice(
         report.errors.length > 0
-          ? `Rollback partiel (${report.applied_count} restaurée(s)) : ${report.errors[0]}`
-          : `Rollback terminé : ${report.applied_count} paramètre(s) restauré(s).`
+          ? {
+              tone: "error",
+              message: `Restauration partielle (${report.applied_count} paramètre(s)) : ${report.errors[0]}`,
+            }
+          : {
+              tone: "success",
+              message: `Restauration terminée : ${report.applied_count} paramètre(s) rétabli(s).`,
+            }
       );
     } catch (err) {
-      setBanner(`Erreur rollback : ${String(err)}`);
+      setNotice({
+        tone: "error",
+        message: `Échec de la restauration : ${String(err)}`,
+      });
     } finally {
       setBusy(false);
     }
@@ -175,9 +235,23 @@ export default function App() {
   };
 
   const filteredRules = useMemo(() => {
-    if (categoryFilter === "all") return rules;
-    return rules.filter((r) => r.category === categoryFilter);
-  }, [rules, categoryFilter]);
+    const query = searchQuery.trim().toLowerCase();
+    return rules.filter((r) => {
+      if (categoryFilter !== "all" && r.category !== categoryFilter) {
+        return false;
+      }
+      if (riskFilter !== "all" && r.risk !== riskFilter) {
+        return false;
+      }
+      if (!query) return true;
+      return (
+        r.name.toLowerCase().includes(query) ||
+        r.description.toLowerCase().includes(query) ||
+        r.breaks_what.toLowerCase().includes(query) ||
+        r.id.toLowerCase().includes(query)
+      );
+    });
+  }, [rules, categoryFilter, riskFilter, searchQuery]);
 
   const estimatedRamGain = useMemo(() => {
     return rules
@@ -186,275 +260,532 @@ export default function App() {
   }, [rules, selectedIds]);
 
   const ramPercent = sysInfo
-    ? Math.round((sysInfo.used_memory_mb / Math.max(1, sysInfo.total_memory_mb)) * 100)
+    ? Math.round(
+        (sysInfo.used_memory_mb / Math.max(1, sysInfo.total_memory_mb)) * 100
+      )
     : 0;
 
+  const navItems: {
+    id: ActiveTab;
+    label: string;
+    icon: typeof SlidersHorizontal;
+    count?: number;
+  }[] = [
+    {
+      id: "rules",
+      label: "Règles",
+      icon: SlidersHorizontal,
+      count: rules.length,
+    },
+    {
+      id: "diagnostics",
+      label: "Diagnostic IA",
+      icon: Stethoscope,
+    },
+    {
+      id: "snapshots",
+      label: "Restauration",
+      icon: History,
+      count: snapshots.length,
+    },
+  ];
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      {/* Top bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
-              <Terminal className="h-5 w-5" />
+    <div className="min-h-screen bg-chassis text-ink lg:flex">
+      {/* Persistent Desktop Left Rail */}
+      <aside className="hidden w-60 shrink-0 flex-col justify-between border-r border-line bg-surface lg:flex">
+        <div>
+          <div className="flex items-center gap-2.5 border-b border-line px-5 py-4">
+            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-ink text-white">
+              <Terminal className="h-4 w-4" aria-hidden="true" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-bold tracking-tight">SysTrim</h1>
-                <span className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-400">
-                  v0.1.0
-                </span>
-                {!inTauri && (
-                  <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-300">
-                    Mode Preview Navigateur
+              <span className="block text-sm font-bold tracking-tight text-ink">
+                SysTrim
+              </span>
+              <span className="block font-mono text-[11px] text-ink-subtle">
+                v0.1.0
+              </span>
+            </div>
+          </div>
+
+          <nav aria-label="Navigation principale" className="space-y-1 p-3">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  aria-current={active ? "page" : undefined}
+                  className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                    active
+                      ? "bg-cobalt-soft text-cobalt"
+                      : "text-ink-muted hover:bg-chassis hover:text-ink"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                    {item.label}
                   </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-400">
-                Optimiseur déclaratif Windows & Linux • Dry-Run & Rollback
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {!inTauri && (
-              <div className="flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-xs">
-                <button
-                  onClick={() => handleSwitchPreviewOs("windows")}
-                  className={`rounded-md px-2.5 py-1 font-medium transition ${
-                    previewOs === "windows"
-                      ? "bg-slate-800 text-emerald-300"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  Simuler Windows
+                  {item.count !== undefined && (
+                    <span
+                      className={`font-mono text-xs tabular-nums ${
+                        active ? "text-cobalt" : "text-ink-subtle"
+                      }`}
+                    >
+                      {item.count}
+                    </span>
+                  )}
                 </button>
-                <button
-                  onClick={() => handleSwitchPreviewOs("linux")}
-                  className={`rounded-md px-2.5 py-1 font-medium transition ${
-                    previewOs === "linux"
-                      ? "bg-slate-800 text-emerald-300"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  Simuler Linux
-                </button>
-              </div>
-            )}
-
-            <button
-              onClick={() => void refreshAll()}
-              disabled={busy}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
-              Rescanner
-            </button>
-          </div>
+              );
+            })}
+          </nav>
         </div>
-      </header>
 
-      <main className="mx-auto max-w-6xl px-6 py-6">
-        {/* Live system telemetry strip */}
-        {sysInfo && (
-          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-              <div className="flex items-center gap-2 text-xs text-slate-400">
-                <Laptop className="h-4 w-4 text-emerald-400" />
-                Système détecté
-              </div>
-              <p className="mt-1.5 font-semibold text-slate-100">
-                {sysInfo.os_name}
+        <div className="space-y-3 border-t border-line p-4">
+          {sysInfo && (
+            <div className="space-y-1.5 text-xs">
+              <p className="font-semibold text-ink">{sysInfo.os_name}</p>
+              <p className="font-mono text-[11px] text-ink-subtle">
+                {sysInfo.hostname}
               </p>
-              <p className="font-mono text-xs text-slate-500">
-                {sysInfo.hostname} • {sysInfo.os_version}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span className="flex items-center gap-2">
-                  <Activity className="h-4 w-4 text-sky-400" />
-                  Mémoire RAM
-                </span>
-                <span className="font-mono text-slate-300">{ramPercent}%</span>
-              </div>
-              <p className="mt-1.5 font-mono text-sm font-semibold text-slate-100">
-                {(sysInfo.used_memory_mb / 1024).toFixed(1)} /{" "}
-                {(sysInfo.total_memory_mb / 1024).toFixed(1)} Go
-              </p>
-              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className="h-full rounded-full bg-sky-400 transition-all"
-                  style={{ width: `${ramPercent}%` }}
-                />
+              <div className="pt-1">
+                <div className="flex justify-between text-[11px] text-ink-muted tabular-nums">
+                  <span>Mémoire</span>
+                  <span>{ramPercent} %</span>
+                </div>
+                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-recessed">
+                  <div
+                    className="h-full rounded-full bg-cobalt transition-all"
+                    style={{ width: `${ramPercent}%` }}
+                  />
+                </div>
               </div>
             </div>
+          )}
 
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-              <div className="flex items-center gap-2 text-xs text-slate-400">
-                <Cpu className="h-4 w-4 text-violet-400" />
-                Processus actifs
+          {!inTauri && (
+            <div className="rounded-md border border-line bg-chassis p-2.5">
+              <p className="text-[11px] font-medium text-ink-muted">
+                Aperçu navigateur
+              </p>
+              <div className="mt-1.5 grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchPreviewOs("windows")}
+                  aria-pressed={previewOs === "windows"}
+                  className={`rounded px-2 py-1 text-xs font-medium transition-colors ${
+                    previewOs === "windows"
+                      ? "bg-surface text-cobalt shadow-2xs"
+                      : "text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  Windows
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchPreviewOs("linux")}
+                  aria-pressed={previewOs === "linux"}
+                  className={`rounded px-2 py-1 text-xs font-medium transition-colors ${
+                    previewOs === "linux"
+                      ? "bg-surface text-cobalt shadow-2xs"
+                      : "text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  Linux
+                </button>
               </div>
-              <p className="mt-1.5 font-mono text-lg font-semibold text-slate-100">
-                {sysInfo.process_count}
-              </p>
-              <p className="truncate text-xs text-slate-500">
-                {sysInfo.cpu_cores} cœurs • {sysInfo.cpu_brand}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-              <div className="flex items-center gap-2 text-xs text-slate-400">
-                <ShieldCheck className="h-4 w-4 text-amber-400" />
-                Privilèges
-              </div>
-              <p className="mt-1.5 font-semibold text-slate-100">
-                {sysInfo.is_elevated ? "Élevés (Admin / Root)" : "Standard (Lecture)"}
-              </p>
-              <p className="text-xs text-slate-500">
-                {sysInfo.is_elevated
-                  ? "Toutes les règles sont applicables"
-                  : "Les règles système demanderont une élévation"}
-              </p>
-            </div>
-          </section>
-        )}
-
-        {banner && (
-          <div className="mt-4 flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
-            <span>{banner}</span>
-            <button
-              onClick={() => setBanner(null)}
-              className="text-xs text-emerald-300 underline"
-            >
-              Fermer
-            </button>
-          </div>
-        )}
-
-        {/* Navigation tabs + actions */}
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setTab("rules")}
-              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
-                tab === "rules"
-                  ? "bg-slate-800 text-white"
-                  : "text-slate-400 hover:bg-slate-900 hover:text-slate-200"
-              }`}
-            >
-              <SlidersHorizontal className="h-4 w-4" />
-              Règles ({rules.length})
-            </button>
-            <button
-              onClick={() => setTab("diagnostics")}
-              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
-                tab === "diagnostics"
-                  ? "bg-slate-800 text-white"
-                  : "text-slate-400 hover:bg-slate-900 hover:text-slate-200"
-              }`}
-            >
-              <Stethoscope className="h-4 w-4 text-emerald-400" />
-              Diagnostic Logs & IA
-            </button>
-            <button
-              onClick={() => setTab("snapshots")}
-              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
-                tab === "snapshots"
-                  ? "bg-slate-800 text-white"
-                  : "text-slate-400 hover:bg-slate-900 hover:text-slate-200"
-              }`}
-            >
-              <History className="h-4 w-4" />
-              Snapshots & Rollback ({snapshots.length})
-            </button>
-          </div>
-
-          {tab === "rules" && (
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={selectAllSafe}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
-              >
-                Tout sélectionner (Sûr)
-              </button>
-              <button
-                onClick={exportProfileToml}
-                disabled={selectedIds.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-40"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Exporter .toml
-              </button>
-              <button
-                onClick={() => void handleOpenDryRun()}
-                disabled={selectedIds.length === 0 || busy}
-                className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <Eye className="h-4 w-4" />
-                Dry-Run ({selectedIds.length})
-                {estimatedRamGain > 0 && ` • ~${estimatedRamGain} Mo`}
-              </button>
             </div>
           )}
         </div>
+      </aside>
 
-        {/* Main tab content */}
-        {tab === "rules" ? (
-          <div className="mt-5">
-            <div className="mb-4 flex flex-wrap gap-2">
-              {CATEGORIES.map((cat) => (
+      {/* Main Workspace Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Mobile / Tablet Compact Header */}
+        <header className="sticky top-0 z-30 border-b border-line bg-surface lg:hidden">
+          <div className="flex items-center justify-between px-4 py-3">
+            <div className="flex items-center gap-2">
+              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-ink text-white">
+                <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+              </div>
+              <span className="text-sm font-bold text-ink">SysTrim</span>
+              {!inTauri && <Badge tone="cobalt">Aperçu</Badge>}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {!inTauri && (
+                <div className="flex rounded-md border border-line bg-chassis p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchPreviewOs("windows")}
+                    className={`rounded px-2 py-0.5 font-medium ${
+                      previewOs === "windows"
+                        ? "bg-surface text-cobalt"
+                        : "text-ink-muted"
+                    }`}
+                  >
+                    Win
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchPreviewOs("linux")}
+                    className={`rounded px-2 py-0.5 font-medium ${
+                      previewOs === "linux"
+                        ? "bg-surface text-cobalt"
+                        : "text-ink-muted"
+                    }`}
+                  >
+                    Linux
+                  </button>
+                </div>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void refreshAll()}
+                disabled={busy}
+                aria-label="Actualiser l'état système"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                />
+              </Button>
+            </div>
+          </div>
+
+          <nav
+            aria-label="Navigation mobile"
+            className="flex border-t border-line px-2"
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
                 <button
-                  key={cat.id}
-                  onClick={() => setCategoryFilter(cat.id)}
-                  className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                    categoryFilter === cat.id
-                      ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
-                      : "border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200"
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  aria-current={active ? "page" : undefined}
+                  className={`flex flex-1 items-center justify-center gap-1.5 border-b-2 py-2.5 text-xs font-medium transition-colors ${
+                    active
+                      ? "border-cobalt text-cobalt"
+                      : "border-transparent text-ink-muted"
                   }`}
                 >
-                  {cat.label}
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  {item.label}
                 </button>
-              ))}
+              );
+            })}
+          </nav>
+        </header>
+
+        {/* Page Content */}
+        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 pb-28 sm:px-6 lg:px-8 lg:py-8">
+          {/* Page Header */}
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h1 className="text-xl font-bold tracking-tight text-ink sm:text-2xl">
+                {TAB_META[tab].title}
+              </h1>
+              <p className="mt-1 max-w-[68ch] text-sm text-ink-muted">
+                {TAB_META[tab].subtitle}
+              </p>
             </div>
 
-            <div className="space-y-3">
-              {filteredRules.map((rule) => (
-                <RuleCard
-                  key={rule.id}
-                  rule={rule}
-                  selected={selectedIds.includes(rule.id)}
-                  onToggle={toggleRule}
+            <div className="hidden lg:block">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void refreshAll()}
+                disabled={busy}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`}
+                  aria-hidden="true"
                 />
-              ))}
+                Actualiser
+              </Button>
             </div>
           </div>
-        ) : tab === "diagnostics" ? (
-          <div className="mt-5">
-            <DiagnosticsView
-              onJumpToRule={(ruleId) => {
-                setSelectedIds((prev) =>
-                  prev.includes(ruleId) ? prev : [...prev, ruleId]
-                );
-                setCategoryFilter("all");
-                setTab("rules");
-                setBanner(
-                  `Règle « ${ruleId} » sélectionnée. Cliquez sur Dry-Run pour prévisualiser avant d'appliquer.`
-                );
-              }}
-            />
+
+          {/* Inline System Instrument Strip */}
+          {sysInfo && (
+            <Panel className="mt-6 grid divide-y divide-line sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+              <div className="flex items-start gap-3 p-3.5">
+                <Laptop
+                  className="mt-0.5 h-4 w-4 shrink-0 text-ink-subtle"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs text-ink-subtle">Système</p>
+                  <p className="truncate text-sm font-semibold text-ink">
+                    {sysInfo.os_name}
+                  </p>
+                  <p className="font-mono text-[11px] text-ink-muted">
+                    {sysInfo.os_version}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 p-3.5">
+                <Activity
+                  className="mt-0.5 h-4 w-4 shrink-0 text-ink-subtle"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between text-xs">
+                    <span className="text-ink-subtle">Mémoire vive</span>
+                    <span className="font-mono text-ink-muted tabular-nums">
+                      {ramPercent} %
+                    </span>
+                  </div>
+                  <p className="font-mono text-sm font-semibold text-ink tabular-nums">
+                    {(sysInfo.used_memory_mb / 1024).toFixed(1)} /{" "}
+                    {(sysInfo.total_memory_mb / 1024).toFixed(1)} Go
+                  </p>
+                  <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-recessed">
+                    <div
+                      className="h-full rounded-full bg-cobalt transition-all"
+                      style={{ width: `${ramPercent}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 p-3.5">
+                <Cpu
+                  className="mt-0.5 h-4 w-4 shrink-0 text-ink-subtle"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs text-ink-subtle">Processus actifs</p>
+                  <p className="font-mono text-sm font-semibold text-ink tabular-nums">
+                    {sysInfo.process_count}
+                  </p>
+                  <p className="truncate text-[11px] text-ink-muted">
+                    {sysInfo.cpu_cores} cœurs logiques
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 p-3.5">
+                <ShieldCheck
+                  className="mt-0.5 h-4 w-4 shrink-0 text-ink-subtle"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs text-ink-subtle">Privilèges</p>
+                  <p className="text-sm font-semibold text-ink">
+                    {sysInfo.is_elevated ? "Administrateur" : "Standard"}
+                  </p>
+                  <p className="text-[11px] text-ink-muted">
+                    {sysInfo.is_elevated
+                      ? "Écriture système autorisée"
+                      : "Lecture seule par défaut"}
+                  </p>
+                </div>
+              </div>
+            </Panel>
+          )}
+
+          {notice && (
+            <div className="mt-5">
+              <ToastBanner
+                tone={notice.tone}
+                message={notice.message}
+                onDismiss={() => setNotice(null)}
+              />
+            </div>
+          )}
+
+          {/* Active View */}
+          <div className="mt-6">
+            {tab === "rules" && (
+              <div className="space-y-4">
+                {/* Filter & Search Toolbar */}
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div
+                    role="tablist"
+                    aria-label="Filtrer par catégorie"
+                    className="flex flex-wrap gap-1.5"
+                  >
+                    {CATEGORIES.map((cat) => {
+                      const active = categoryFilter === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setCategoryFilter(cat.id)}
+                          className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                            active
+                              ? "border-cobalt bg-cobalt-soft text-cobalt"
+                              : "border-line bg-surface text-ink-muted hover:text-ink"
+                          }`}
+                        >
+                          {cat.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative flex-1 sm:w-52 sm:flex-none">
+                      <Search
+                        className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="search"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Rechercher une règle..."
+                        aria-label="Rechercher une règle"
+                        className="w-full rounded-md border border-line-strong bg-surface py-1.5 pr-3 pl-8 text-xs text-ink placeholder:text-ink-subtle"
+                      />
+                    </div>
+
+                    <select
+                      aria-label="Filtrer par niveau de risque"
+                      value={riskFilter}
+                      onChange={(e) =>
+                        setRiskFilter(e.target.value as RiskLevel | "all")
+                      }
+                      className="rounded-md border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink"
+                    >
+                      {RISK_FILTERS.map((rf) => (
+                        <option key={rf.id} value={rf.id}>
+                          {rf.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={selectAllSafe}
+                    >
+                      Sélectionner les règles sûres
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Unified Rules Table */}
+                {filteredRules.length === 0 ? (
+                  <EmptyState
+                    icon={<SlidersHorizontal className="h-5 w-5" aria-hidden="true" />}
+                    title="Aucune règle ne correspond à ces filtres"
+                    description="Essayez de réinitialiser votre recherche ou de changer de catégorie pour afficher le catalogue complet."
+                    action={
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setCategoryFilter("all");
+                          setRiskFilter("all");
+                          setSearchQuery("");
+                        }}
+                      >
+                        Réinitialiser les filtres
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <Panel className="overflow-hidden">
+                    {filteredRules.map((rule) => (
+                      <RuleCard
+                        key={rule.id}
+                        rule={rule}
+                        selected={selectedIds.includes(rule.id)}
+                        onToggle={toggleRule}
+                      />
+                    ))}
+                  </Panel>
+                )}
+              </div>
+            )}
+
+            {tab === "diagnostics" && (
+              <DiagnosticsView
+                onJumpToRule={(ruleId) => {
+                  setSelectedIds((prev) =>
+                    prev.includes(ruleId) ? prev : [...prev, ruleId]
+                  );
+                  setCategoryFilter("all");
+                  setRiskFilter("all");
+                  setSearchQuery("");
+                  setTab("rules");
+                  setNotice({
+                    tone: "success",
+                    message: `Règle « ${ruleId} » ajoutée à votre sélection. Cliquez sur Prévisualiser les changements pour vérifier avant d'appliquer.`,
+                  });
+                }}
+              />
+            )}
+
+            {tab === "snapshots" && (
+              <SnapshotsView
+                snapshots={snapshots}
+                busy={busy}
+                onRollback={(id) => void handleRollback(id)}
+                onGoToRules={() => setTab("rules")}
+              />
+            )}
           </div>
-        ) : (
-          <div className="mt-5">
-            <SnapshotsView
-              snapshots={snapshots}
-              busy={busy}
-              onRollback={(id) => void handleRollback(id)}
-            />
+        </main>
+      </div>
+
+      {/* Signature Sticky Staging Dock — appears only when rules are staged */}
+      {tab === "rules" && selectedIds.length > 0 && (
+        <div className="animate-dock-rise fixed inset-x-0 bottom-0 z-40 border-t border-line-strong bg-surface/95 px-4 py-3 shadow-lg backdrop-blur-sm lg:left-60">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <span className="font-semibold text-ink tabular-nums">
+                {selectedIds.length} règle(s) sélectionnée(s)
+              </span>
+              {estimatedRamGain > 0 && (
+                <Badge tone="safe" mono>
+                  ~{estimatedRamGain} Mo estimés
+                </Badge>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                Effacer la sélection
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={exportProfileToml}
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                Exporter en .toml
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => void handleOpenDryRun()}
+                disabled={busy}
+              >
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                Prévisualiser les changements
+              </Button>
+            </div>
           </div>
-        )}
-      </main>
+        </div>
+      )}
 
       {diffItems && (
         <DryRunModal

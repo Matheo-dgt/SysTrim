@@ -144,3 +144,50 @@ export interface AiDiagnosisReport {
   findings: DiagnosticFinding[];
   raw_response: string | null;
 }
+
+export type CheckStatus = "pass" | "warn" | "fail" | "unknown";
+
+export interface SecurityCheck {
+  id: string;
+  name: string;
+  status: CheckStatus;
+  detail: string;
+  recommendation: string;
+}
+
+export interface OutdatedPackage {
+  name: string;
+  package_id: string;
+  installed_version: string;
+  available_version: string;
+  source: string;
+}
+
+export interface DriverInfo {
+  device_name: string;
+  provider: string;
+  device_class: string;
+  version: string;
+  driver_date: string;
+  age_months: number | null;
+  is_old: boolean;
+  note: string | null;
+}
+
+export interface ListeningPort {
+  protocol: string;
+  address: string;
+  port: number;
+  process_name: string;
+  exposed_externally: boolean;
+}
+
+export interface SecurityAuditReport {
+  generated_at: string;
+  os_family: string;
+  security_score: number;
+  hygiene_checks: SecurityCheck[];
+  outdated_packages: OutdatedPackage[];
+  drivers: DriverInfo[];
+  listening_ports: ListeningPort[];
+}

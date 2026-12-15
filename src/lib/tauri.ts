@@ -7,6 +7,7 @@ import type {
   DiagnosticDigest,
   DiffItem,
   RuleStatus,
+  SecurityAuditReport,
   Snapshot,
   SystemInfo,
 } from "../types/systrim";
@@ -620,4 +621,204 @@ export async function analyzeDiagnosticsAi(
     ],
     raw_response: null,
   };
+}
+
+export async function runSecurityAudit(): Promise<SecurityAuditReport> {
+  if (isTauriRuntime()) {
+    return invoke<SecurityAuditReport>("run_security_audit");
+  }
+
+  await new Promise((r) => setTimeout(r, 450));
+  const now = new Date().toISOString();
+
+  if (mockOs === "windows") {
+    return {
+      generated_at: now,
+      os_family: "windows",
+      security_score: 78,
+      hygiene_checks: [
+        {
+          id: "win.defender",
+          name: "Protection temps réel Windows Defender",
+          status: "pass",
+          detail: "Active sur ce poste.",
+          recommendation: "Aucune action requise.",
+        },
+        {
+          id: "win.firewall",
+          name: "Pare-feu Windows (Domaine, Privé, Public)",
+          status: "pass",
+          detail: "Tous les profils du pare-feu sont actifs.",
+          recommendation: "Aucune action requise.",
+        },
+        {
+          id: "win.uac",
+          name: "Contrôle de compte utilisateur (UAC)",
+          status: "pass",
+          detail: "Activé (demande de confirmation avant élévation).",
+          recommendation: "Aucune action requise.",
+        },
+        {
+          id: "win.secure_boot",
+          name: "Démarrage sécurisé (Secure Boot UEFI)",
+          status: "warn",
+          detail: "Secure Boot est désactivé dans le BIOS/UEFI.",
+          recommendation:
+            "Activez Secure Boot si vous n'utilisez pas de noyau non signé.",
+        },
+        {
+          id: "win.smbv1",
+          name: "Protocole obsolète SMBv1",
+          status: "pass",
+          detail: "SMBv1 est désactivé.",
+          recommendation: "Aucune action requise.",
+        },
+      ],
+      outdated_packages: [
+        {
+          name: "7-Zip",
+          package_id: "7zip.7zip",
+          installed_version: "24.08",
+          available_version: "24.09",
+          source: "winget",
+        },
+        {
+          name: "Git",
+          package_id: "Git.Git",
+          installed_version: "2.45.0",
+          available_version: "2.47.1",
+          source: "winget",
+        },
+        {
+          name: "VLC media player",
+          package_id: "VideoLAN.VLC",
+          installed_version: "3.0.20",
+          available_version: "3.0.21",
+          source: "winget",
+        },
+      ],
+      drivers: [
+        {
+          device_name: "NVIDIA GeForce RTX 4060 Laptop GPU",
+          provider: "NVIDIA",
+          device_class: "Display",
+          version: "31.0.15.5186",
+          driver_date: "2024-03-06",
+          age_months: 33,
+          is_old: true,
+          note: "Pilote de plus de 18 mois : vérifiez Windows Update ou le site constructeur.",
+        },
+        {
+          device_name: "Intel(R) Wi-Fi 6E AX211 160MHz",
+          provider: "Intel",
+          device_class: "Net",
+          version: "23.60.1.2",
+          driver_date: "2025-11-18",
+          age_months: 13,
+          is_old: false,
+          note: null,
+        },
+        {
+          device_name: "Realtek(R) Audio",
+          provider: "Realtek",
+          device_class: "MEDIA",
+          version: "6.0.9590.1",
+          driver_date: "2024-01-12",
+          age_months: 35,
+          is_old: true,
+          note: "Pilote de plus de 18 mois : vérifiez Windows Update ou le site constructeur.",
+        },
+      ],
+      listening_ports: [
+        {
+          protocol: "TCP",
+          address: "0.0.0.0",
+          port: 445,
+          process_name: "System",
+          exposed_externally: true,
+        },
+        {
+          protocol: "TCP",
+          address: "127.0.0.1",
+          port: 11434,
+          process_name: "ollama",
+          exposed_externally: false,
+        },
+        {
+          protocol: "TCP",
+          address: "127.0.0.1",
+          port: 1420,
+          process_name: "node",
+          exposed_externally: false,
+        },
+      ],
+    };
+  }
+
+  return {
+    generated_at: now,
+    os_family: "linux",
+    security_score: 88,
+    hygiene_checks: [
+      {
+        id: "linux.firewall",
+        name: "Pare-feu local (UFW / firewalld)",
+        status: "pass",
+        detail: "UFW est actif.",
+        recommendation: "Aucune action requise.",
+      },
+      {
+        id: "linux.ssh_root",
+        name: "Accès SSH root direct",
+        status: "pass",
+        detail: "PermitRootLogin est désactivé.",
+        recommendation: "Aucune action requise.",
+      },
+    ],
+    outdated_packages: [
+      {
+        name: "openssl",
+        package_id: "openssl",
+        installed_version: "3.0.13-0ubuntu3.4",
+        available_version: "3.0.13-0ubuntu3.5",
+        source: "apt",
+      },
+      {
+        name: "firefox",
+        package_id: "firefox",
+        installed_version: "132.0",
+        available_version: "133.0.3",
+        source: "apt",
+      },
+    ],
+    drivers: [
+      {
+        device_name: "Noyau Linux (Kernel)",
+        provider: "Linux",
+        device_class: "Kernel",
+        version: "6.8.0-49-generic",
+        driver_date: "",
+        age_months: null,
+        is_old: false,
+        note: "Vérifiez les mises à jour firmware UEFI/SSD via `fwupdmgr get-updates`.",
+      },
+    ],
+    listening_ports: [
+      {
+        protocol: "TCP",
+        address: "127.0.0.1",
+        port: 11434,
+        process_name: "ollama",
+        exposed_externally: false,
+      },
+    ],
+  };
+}
+
+export async function upgradePackage(packageId: string): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("upgrade_package", { packageId });
+  }
+  await new Promise((r) => setTimeout(r, 600));
+  return `Simulation : ${packageId} mis à jour avec succès.`;
 }

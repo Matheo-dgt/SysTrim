@@ -17,6 +17,7 @@ La plupart des utilitaires d'optimisation OS souffrent de trois défauts :
 **SysTrim** applique les principes d'ingénierie logicielle à l'optimisation de votre poste :
 - **Catalogue déclaratif (`.toml`)** : chaque règle (Windows ou Linux) est lisible, auditée et documente explicitement *ce qu'elle peut casser*.
 - **Docteur Système — Diagnostic Logs & IA** : collecte en lecture seule de 7 à 90 jours de logs système (Observateur d'événements Windows / `journalctl` Linux) + détection des entrées de démarrage fantômes, déduplication & anonymisation PII en Rust, et diagnostic optionnel par IA **100 % locale (Ollama)** ou API OpenAI-compatible.
+- **Audit Sécurité, Pilotes & Mises à jour** : contrôle des protections OS natives (Defender, Pare-feu, UAC, Secure Boot, SMBv1 / UFW, SSH), logiciels obsolètes (`winget` / `apt`) avec mise à jour en 1 clic, ancienneté des pilotes matériels (GPU, Wi-Fi, Audio) et ports réseau exposés.
 - **Dry-Run Diff avant exécution** : visualisez l'état exact *avant / après* de chaque service ou paramètre avant de valider.
 - **Snapshot & Rollback atomique** : chaque application crée un snapshot JSON horodaté pour revenir à l'état antérieur en un clic.
 - **Ultra-léger** : binaire natif compilé en Rust + Tauri v2 (~5–10 Mo, sans Electron).

@@ -1,0 +1,358 @@
+import { useState } from "react";
+import {
+  AlertTriangle,
+  ArrowUpCircle,
+  CheckCircle2,
+  Cpu,
+  Globe,
+  HelpCircle,
+  Package,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
+import { runSecurityAudit, upgradePackage } from "../lib/tauri";
+import type { CheckStatus, SecurityAuditReport } from "../types/systrim";
+import { Badge, type BadgeTone } from "./ui/Badge";
+import { Button } from "./ui/Button";
+import { EmptyState } from "./ui/EmptyState";
+import { Panel } from "./ui/Panel";
+import { ToastBanner } from "./ui/ToastBanner";
+
+const CHECK_BADGE: Record<
+  CheckStatus,
+  { label: string; tone: BadgeTone; icon: typeof CheckCircle2 }
+> = {
+  pass: { label: "Conforme", tone: "safe", icon: CheckCircle2 },
+  warn: { label: "À vérifier", tone: "warn", icon: AlertTriangle },
+  fail: { label: "Critique", tone: "danger", icon: ShieldAlert },
+  unknown: { label: "Indéterminé", tone: "neutral", icon: HelpCircle },
+};
+
+export function SecurityView() {
+  const [report, setReport] = useState<SecurityAuditReport | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [upgradingId, setUpgradingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    message: string;
+    tone: "success" | "error";
+  } | null>(null);
+
+  const handleScan = async () => {
+    setScanning(true);
+    setNotice(null);
+    try {
+      const res = await runSecurityAudit();
+      setReport(res);
+    } catch (err) {
+      setNotice({
+        tone: "error",
+        message: `Échec de l'audit sécurité : ${String(err)}`,
+      });
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleUpgrade = async (packageId: string) => {
+    setUpgradingId(packageId);
+    setNotice(null);
+    try {
+      const msg = await upgradePackage(packageId);
+      setNotice({ tone: "success", message: msg });
+      const refreshed = await runSecurityAudit();
+      setReport(refreshed);
+    } catch (err) {
+      setNotice({ tone: "error", message: String(err) });
+    } finally {
+      setUpgradingId(null);
+    }
+  };
+
+  const oldDriversCount = report
+    ? report.drivers.filter((d) => d.is_old).length
+    : 0;
+  const exposedPortsCount = report
+    ? report.listening_ports.filter((p) => p.exposed_externally).length
+    : 0;
+
+  return (
+    <div className="space-y-6">
+      {/* Control bar */}
+      <Panel className="p-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-base font-semibold text-ink">
+              Audit sécurité, logiciels obsolètes et pilotes
+            </h2>
+            <p className="mt-1 max-w-[66ch] text-sm leading-relaxed text-ink-muted">
+              Vérifie les protections natives de votre OS, recense les logiciels
+              en attente de mise à jour officielle (winget / apt), contrôle l&apos;âge
+              des pilotes matériels et liste les ports réseau en écoute.
+            </p>
+          </div>
+
+          <Button
+            variant="primary"
+            size="md"
+            onClick={() => void handleScan()}
+            disabled={scanning}
+          >
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            {scanning ? "Audit en cours..." : "Lancer l'audit complet"}
+          </Button>
+        </div>
+      </Panel>
+
+      {notice && (
+        <ToastBanner
+          tone={notice.tone}
+          message={notice.message}
+          onDismiss={() => setNotice(null)}
+        />
+      )}
+
+      {!report && !scanning && (
+        <EmptyState
+          icon={<ShieldCheck className="h-5 w-5" aria-hidden="true" />}
+          title="Aucun audit sécurité exécuté"
+          description="Lancez un audit en lecture seule pour contrôler votre pare-feu, vos logiciels obsolètes, vos pilotes GPU/réseau anciens et vos ports réseau ouverts."
+          action={
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void handleScan()}
+            >
+              Démarrer l&apos;audit
+            </Button>
+          }
+        />
+      )}
+
+      {report && (
+        <>
+          {/* Summary strip */}
+          <Panel className="grid divide-y divide-line sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+            <div className="p-4">
+              <p className="text-xs text-ink-muted">Score d&apos;hygiène</p>
+              <p
+                className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
+                  report.security_score >= 85
+                    ? "text-safe"
+                    : report.security_score >= 65
+                      ? "text-warn"
+                      : "text-danger"
+                }`}
+              >
+                {report.security_score} / 100
+              </p>
+              <p className="mt-0.5 text-xs text-ink-subtle">
+                Calculé sur les contrôles réels
+              </p>
+            </div>
+
+            <div className="p-4">
+              <p className="text-xs text-ink-muted">Logiciels à mettre à jour</p>
+              <p className="mt-1 font-mono text-2xl font-bold text-ink tabular-nums">
+                {report.outdated_packages.length}
+              </p>
+              <p className="mt-0.5 text-xs text-ink-subtle">
+                Via dépôt officiel ({report.os_family === "windows" ? "winget" : "apt"})
+              </p>
+            </div>
+
+            <div className="p-4">
+              <p className="text-xs text-ink-muted">Pilotes de plus de 18 mois</p>
+              <p className="mt-1 font-mono text-2xl font-bold text-warn tabular-nums">
+                {oldDriversCount}
+              </p>
+              <p className="mt-0.5 text-xs text-ink-subtle tabular-nums">
+                Sur {report.drivers.length} pilotes inspectés
+              </p>
+            </div>
+
+            <div className="p-4">
+              <p className="text-xs text-ink-muted">Ports réseau exposés</p>
+              <p className="mt-1 font-mono text-2xl font-bold text-ink tabular-nums">
+                {exposedPortsCount}
+              </p>
+              <p className="mt-0.5 text-xs text-ink-subtle">
+                En écoute sur 0.0.0.0 ou ::
+              </p>
+            </div>
+          </Panel>
+
+          {/* 1. Hygiene Checks */}
+          <section aria-labelledby="hygiene-heading">
+            <h3
+              id="hygiene-heading"
+              className="mb-2.5 text-sm font-semibold text-ink"
+            >
+              Protections système ({report.hygiene_checks.length})
+            </h3>
+            <Panel className="divide-y divide-line overflow-hidden">
+              {report.hygiene_checks.map((check) => {
+                const badge = CHECK_BADGE[check.status];
+                const Icon = badge.icon;
+                return (
+                  <div
+                    key={check.id}
+                    className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-start sm:justify-between"
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-ink">
+                          {check.name}
+                        </span>
+                        <Badge tone={badge.tone}>
+                          <Icon className="h-3 w-3" aria-hidden="true" />
+                          {badge.label}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 max-w-[70ch] text-xs text-ink-muted">
+                        {check.detail}
+                      </p>
+                      {check.status !== "pass" && (
+                        <p className="mt-1 max-w-[70ch] text-xs font-medium text-ink">
+                          Recommandation : {check.recommendation}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </Panel>
+          </section>
+
+          {/* 2. Outdated Software */}
+          <section aria-labelledby="packages-heading">
+            <h3
+              id="packages-heading"
+              className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-ink"
+            >
+              <Package className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
+              Logiciels obsolètes ({report.outdated_packages.length})
+            </h3>
+            {report.outdated_packages.length === 0 ? (
+              <Panel className="flex items-center gap-2.5 p-4 text-sm text-safe">
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  Tous les logiciels suivis par le gestionnaire de paquets sont
+                  à jour.
+                </span>
+              </Panel>
+            ) : (
+              <Panel className="divide-y divide-line overflow-hidden">
+                {report.outdated_packages.map((pkg) => (
+                  <div
+                    key={pkg.package_id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-ink">
+                          {pkg.name}
+                        </span>
+                        <Badge tone="neutral" mono>
+                          {pkg.package_id}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 font-mono text-xs text-ink-muted">
+                        {pkg.installed_version} →{" "}
+                        <span className="font-semibold text-safe">
+                          {pkg.available_version}
+                        </span>
+                      </p>
+                    </div>
+
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={upgradingId !== null}
+                      onClick={() => void handleUpgrade(pkg.package_id)}
+                    >
+                      <ArrowUpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      {upgradingId === pkg.package_id
+                        ? "Mise à jour..."
+                        : "Mettre à jour"}
+                    </Button>
+                  </div>
+                ))}
+              </Panel>
+            )}
+          </section>
+
+          {/* 3. Drivers */}
+          <section aria-labelledby="drivers-heading">
+            <h3
+              id="drivers-heading"
+              className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-ink"
+            >
+              <Cpu className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
+              Pilotes matériels critiques ({report.drivers.length})
+            </h3>
+            <Panel className="divide-y divide-line overflow-hidden">
+              {report.drivers.map((drv, idx) => (
+                <div
+                  key={`${drv.device_name}-${idx}`}
+                  className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-ink">
+                        {drv.device_name}
+                      </span>
+                      <Badge tone="neutral">{drv.device_class}</Badge>
+                      {drv.is_old && <Badge tone="warn">Ancien</Badge>}
+                    </div>
+                    <p className="mt-1 font-mono text-xs text-ink-muted">
+                      {drv.provider} — v{drv.version}
+                      {drv.driver_date ? ` (${drv.driver_date})` : ""}
+                    </p>
+                    {drv.note && (
+                      <p className="mt-1 text-xs text-ink-subtle">{drv.note}</p>
+                    )}
+                  </div>
+
+                  {drv.age_months !== null && (
+                    <Badge tone={drv.is_old ? "warn" : "safe"} mono>
+                      {drv.age_months} mois
+                    </Badge>
+                  )}
+                </div>
+              ))}
+            </Panel>
+          </section>
+
+          {/* 4. Listening Ports */}
+          <section aria-labelledby="ports-heading">
+            <h3
+              id="ports-heading"
+              className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-ink"
+            >
+              <Globe className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
+              Ports réseau en écoute ({report.listening_ports.length})
+            </h3>
+            <Panel className="divide-y divide-line overflow-hidden">
+              {report.listening_ports.map((p, idx) => (
+                <div
+                  key={`${p.protocol}-${p.address}-${p.port}-${idx}`}
+                  className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-xs"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-mono font-semibold text-ink">
+                      {p.protocol} {p.address}:{p.port}
+                    </span>
+                    <span className="text-ink-muted">{p.process_name}</span>
+                  </div>
+                  <Badge tone={p.exposed_externally ? "warn" : "neutral"}>
+                    {p.exposed_externally ? "Exposé sur le réseau" : "Local uniquement"}
+                  </Badge>
+                </div>
+              ))}
+            </Panel>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

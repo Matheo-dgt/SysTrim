@@ -2,11 +2,13 @@ mod diagnostics;
 mod models;
 mod platform;
 mod rules_loader;
+mod security;
 mod snapshot;
 
 use diagnostics::{
     analyze_with_ai, collect_system_diagnostics, AiConfig, AiDiagnosisReport, DiagnosticDigest,
 };
+use security::{run_audit, upgrade_single_package, SecurityAuditReport};
 
 use models::{ApplyReport, DiffItem, RuleStatus, Snapshot, SnapshotEntry, SystemInfo};
 use platform::{current_backend, current_os_family};
@@ -194,6 +196,20 @@ async fn analyze_diagnostics_ai(
     analyze_with_ai(digest, config).await
 }
 
+#[tauri::command]
+async fn run_security_audit() -> Result<SecurityAuditReport, String> {
+    tauri::async_runtime::spawn_blocking(run_audit)
+        .await
+        .map_err(|e| format!("Tâche d'audit interrompue : {e}"))?
+}
+
+#[tauri::command]
+async fn upgrade_package(package_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || upgrade_single_package(&package_id))
+        .await
+        .map_err(|e| format!("Tâche de mise à jour interrompue : {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -206,6 +222,8 @@ pub fn run() {
             rollback_snapshot,
             scan_diagnostics,
             analyze_diagnostics_ai,
+            run_security_audit,
+            upgrade_package,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SysTrim Tauri application");

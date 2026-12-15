@@ -17,6 +17,7 @@ import {
 import { DiagnosticsView } from "./components/DiagnosticsView";
 import { DryRunModal } from "./components/DryRunModal";
 import { RuleCard } from "./components/RuleCard";
+import { SecurityView } from "./components/SecurityView";
 import { SnapshotsView } from "./components/SnapshotsView";
 import { Badge } from "./components/ui/Badge";
 import { Button } from "./components/ui/Button";
@@ -42,7 +43,7 @@ import type {
   SystemInfo,
 } from "./types/systrim";
 
-type ActiveTab = "rules" | "diagnostics" | "snapshots";
+type ActiveTab = "rules" | "diagnostics" | "security" | "snapshots";
 
 const CATEGORIES: { id: RuleCategory | "all"; label: string }[] = [
   { id: "all", label: "Toutes" },
@@ -70,6 +71,11 @@ const TAB_META: Record<ActiveTab, { title: string; subtitle: string }> = {
     title: "Diagnostic système et IA",
     subtitle:
       "Inspectez vos journaux d'erreurs récents et vos entrées de démarrage pour isoler la cause des ralentissements.",
+  },
+  security: {
+    title: "Sécurité, pilotes et mises à jour",
+    subtitle:
+      "Auditez les protections natives de votre OS, vos logiciels obsolètes, l'âge de vos pilotes matériels et vos ports ouverts.",
   },
   snapshots: {
     title: "Points de restauration",
@@ -281,6 +287,11 @@ export default function App() {
       id: "diagnostics",
       label: "Diagnostic IA",
       icon: Stethoscope,
+    },
+    {
+      id: "security",
+      label: "Sécurité & Pilotes",
+      icon: ShieldCheck,
     },
     {
       id: "snapshots",
@@ -728,6 +739,8 @@ export default function App() {
                 }}
               />
             )}
+
+            {tab === "security" && <SecurityView />}
 
             {tab === "snapshots" && (
               <SnapshotsView

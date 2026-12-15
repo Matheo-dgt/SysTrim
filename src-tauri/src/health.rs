@@ -178,13 +178,15 @@ fn query_nvidia_gpu() -> Option<GpuTelemetry> {
 }
 
 #[cfg(target_os = "windows")]
-fn query_windows_extra_sensors(
-) -> (
+type WindowsExtraSensors = (
     Option<f32>,
     Vec<ThermalSensor>,
     BatteryHealth,
     Vec<(String, String)>,
-) {
+);
+
+#[cfg(target_os = "windows")]
+fn query_windows_extra_sensors() -> WindowsExtraSensors {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
@@ -433,11 +435,18 @@ pub fn collect_health_report() -> HealthReport {
     }
 
     #[cfg(target_os = "linux")]
-    let (win_cpu_temp, battery, smart_list): (Option<f32>, BatteryHealth, Vec<(String, String)>) =
-        (None, query_linux_battery(), vec![]);
+    let (win_cpu_temp, battery, smart_list): (
+        Option<f32>,
+        BatteryHealth,
+        Vec<(String, String)>,
+    ) = (None, query_linux_battery(), vec![]);
 
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    let (win_cpu_temp, battery, smart_list): (Option<f32>, BatteryHealth, Vec<(String, String)>) = (
+    let (win_cpu_temp, battery, smart_list): (
+        Option<f32>,
+        BatteryHealth,
+        Vec<(String, String)>,
+    ) = (
         None,
         BatteryHealth {
             present: false,
@@ -547,24 +556,22 @@ pub fn capture_quick_sample() -> TelemetrySample {
     let ram_used_percent = ((sys.used_memory() as f32 / total_mem) * 1000.0).round() / 10.0;
 
     let components = Components::new_with_refreshed_list();
-    let mut cpu_temp_c = components
-        .iter()
-        .find_map(|c| {
-            let l = c.label().to_lowercase();
-            let t = c.temperature()?;
-            if t > 5.0
-                && t < 125.0
-                && (l.contains("cpu")
-                    || l.contains("package")
-                    || l.contains("tctl")
-                    || l.contains("core")
-                    || l.contains("k10temp"))
-            {
-                Some((t * 10.0).round() / 10.0)
-            } else {
-                None
-            }
-        });
+    let mut cpu_temp_c = components.iter().find_map(|c| {
+        let l = c.label().to_lowercase();
+        let t = c.temperature()?;
+        if t > 5.0
+            && t < 125.0
+            && (l.contains("cpu")
+                || l.contains("package")
+                || l.contains("tctl")
+                || l.contains("core")
+                || l.contains("k10temp"))
+        {
+            Some((t * 10.0).round() / 10.0)
+        } else {
+            None
+        }
+    });
 
     #[cfg(target_os = "windows")]
     if cpu_temp_c.is_none() {

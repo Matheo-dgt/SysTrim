@@ -61,12 +61,10 @@ pub fn query_history(window_minutes: u32) -> TelemetryHistoryResponse {
 
 /// Lance un thread léger en arrière-plan qui capture CPU/GPU/RAM toutes les 5 secondes.
 pub fn start_background_sampler() {
-    std::thread::spawn(|| {
-        loop {
-            let sample = crate::health::capture_quick_sample();
-            push_sample(sample);
-            std::thread::sleep(std::time::Duration::from_secs(5));
-        }
+    std::thread::spawn(|| loop {
+        let sample = crate::health::capture_quick_sample();
+        push_sample(sample);
+        std::thread::sleep(std::time::Duration::from_secs(5));
     });
 }
 

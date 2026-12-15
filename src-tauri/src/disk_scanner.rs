@@ -125,7 +125,8 @@ fn candidate_cache_targets() -> Vec<(String, String, DiskCategory, PathBuf, Stri
                 "Cache shaders DirectX (D3DSCache)".into(),
                 DiskCategory::GpuShader,
                 local.join("D3DSCache"),
-                "Shaders compilés DirectX (régénérés automatiquement au lancement des jeux).".into(),
+                "Shaders compilés DirectX (régénérés automatiquement au lancement des jeux)."
+                    .into(),
             ));
             list.push((
                 "win.nvidia_dxcache".into(),
@@ -267,7 +268,11 @@ fn find_stale_dev_folders(stale_days: u64) -> Vec<DiskTarget> {
 
             // On affiche les dossiers lourds (> 50 Mo) même récents si stale_days == 0, ou les inactifs > 10 Mo
             let (size_bytes, file_count) = measure_dir_parallel(&path);
-            let min_size = if is_stale { 10 * 1024 * 1024 } else { 150 * 1024 * 1024 };
+            let min_size = if is_stale {
+                10 * 1024 * 1024
+            } else {
+                150 * 1024 * 1024
+            };
             if size_bytes >= min_size {
                 let project_label = parent
                     .and_then(|p| p.file_name())
@@ -276,7 +281,8 @@ fn find_stale_dev_folders(stale_days: u64) -> Vec<DiskTarget> {
                 let status_note = if is_stale {
                     format!("Inactif depuis plus de {stale_days} jours — régénérable via install/build.")
                 } else {
-                    "Dossier de build/dépendances volumineux — régénérable via install/build.".into()
+                    "Dossier de build/dépendances volumineux — régénérable via install/build."
+                        .into()
                 };
                 found.push(DiskTarget {
                     id: format!("stale.{project_label}.{name}"),
@@ -322,7 +328,7 @@ pub fn scan_disk_caches(include_dev_projects: bool) -> DiskScanReport {
         targets.extend(find_stale_dev_folders(30));
     }
 
-    targets.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    targets.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
     let total_reclaimable_bytes = targets.iter().map(|t| t.size_bytes).sum();
 
     DiskScanReport {

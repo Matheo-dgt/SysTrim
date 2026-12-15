@@ -420,7 +420,9 @@ $res | ConvertTo-Json -Compress"#;
             name: "Démarrage sécurisé (Secure Boot UEFI)".into(),
             status: CheckStatus::Warn,
             detail: "Secure Boot est désactivé dans le BIOS/UEFI.".into(),
-            recommendation: "Activez Secure Boot si vous n'avez pas besoin de démarrer des noyaux non signés.".into(),
+            recommendation:
+                "Activez Secure Boot si vous n'avez pas besoin de démarrer des noyaux non signés."
+                    .into(),
         },
         None => SecurityCheck {
             id: "win.secure_boot".into(),
@@ -519,7 +521,10 @@ if (-not $drivers) { '[]' } else { $drivers | ConvertTo-Json -Compress }"#;
             let is_microsoft_generic = d.provider.eq_ignore_ascii_case("Microsoft");
             let is_old = !is_microsoft_generic && age_months.map(|m| m >= 18).unwrap_or(false);
             let note = if is_old {
-                Some("Pilote de plus de 18 mois : vérifiez Windows Update ou le site constructeur.".into())
+                Some(
+                    "Pilote de plus de 18 mois : vérifiez Windows Update ou le site constructeur."
+                        .into(),
+                )
             } else {
                 None
             };
@@ -536,7 +541,11 @@ if (-not $drivers) { '[]' } else { $drivers | ConvertTo-Json -Compress }"#;
         })
         .collect();
 
-    list.sort_by(|a, b| b.is_old.cmp(&a.is_old).then_with(|| b.age_months.cmp(&a.age_months)));
+    list.sort_by(|a, b| {
+        b.is_old
+            .cmp(&a.is_old)
+            .then_with(|| b.age_months.cmp(&a.age_months))
+    });
     list
 }
 
@@ -571,7 +580,11 @@ if (-not $conns) { '[]' } else { $conns | ConvertTo-Json -Compress }"#;
             .unwrap_or_default()
     };
 
-    ports.sort_by(|a, b| b.exposed_externally.cmp(&a.exposed_externally).then_with(|| a.port.cmp(&b.port)));
+    ports.sort_by(|a, b| {
+        b.exposed_externally
+            .cmp(&a.exposed_externally)
+            .then_with(|| a.port.cmp(&b.port))
+    });
     ports
 }
 
@@ -613,7 +626,8 @@ fn collect_linux_hygiene() -> Vec<SecurityCheck> {
             id: "linux.firewall".into(),
             name: "Pare-feu local (UFW / firewalld)".into(),
             status: CheckStatus::Warn,
-            detail: "Aucun pare-feu actif détecté (ou droits root nécessaires pour ufw status).".into(),
+            detail: "Aucun pare-feu actif détecté (ou droits root nécessaires pour ufw status)."
+                .into(),
             recommendation: "Activez UFW (`sudo ufw enable`) sur un ordinateur portable.".into(),
         }
     });
@@ -630,7 +644,9 @@ fn collect_linux_hygiene() -> Vec<SecurityCheck> {
                 name: "Accès SSH root direct".into(),
                 status: CheckStatus::Fail,
                 detail: "`PermitRootLogin yes` est actif dans /etc/ssh/sshd_config.".into(),
-                recommendation: "Passez `PermitRootLogin no` et privilégiez l'authentification par clé SSH.".into(),
+                recommendation:
+                    "Passez `PermitRootLogin no` et privilégiez l'authentification par clé SSH."
+                        .into(),
             }
         } else {
             SecurityCheck {
@@ -697,7 +713,9 @@ fn collect_linux_drivers_and_firmware() -> Vec<DriverInfo> {
             driver_date: "".into(),
             age_months: None,
             is_old: false,
-            note: Some("Vérifiez les mises à jour firmware UEFI/SSD via `fwupdmgr get-updates`.".into()),
+            note: Some(
+                "Vérifiez les mises à jour firmware UEFI/SSD via `fwupdmgr get-updates`.".into(),
+            ),
         });
     }
     list

@@ -143,9 +143,7 @@ impl SystemBackend for LinuxBackend {
             ActionSpec::Service { target, .. } => {
                 Self::set_systemd_unit(target, &entry.previous_state)
             }
-            ActionSpec::Sysctl { target, .. } => {
-                Self::apply_sysctl(target, &entry.previous_state)
-            }
+            ActionSpec::Sysctl { target, .. } => Self::apply_sysctl(target, &entry.previous_state),
             ActionSpec::Cleanup { .. } => Ok(()),
             _ => Err(PlatformError::UnsupportedAction),
         }

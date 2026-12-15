@@ -113,15 +113,7 @@ impl WindowsBackend {
         let output = Self::run_hidden(
             "reg.exe",
             &[
-                "add",
-                &full_key,
-                "/v",
-                value_name,
-                "/t",
-                reg_type,
-                "/d",
-                value,
-                "/f",
+                "add", &full_key, "/v", value_name, "/t", reg_type, "/d", value, "/f",
             ],
         )?;
         if !output.status.success() {

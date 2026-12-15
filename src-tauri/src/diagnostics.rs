@@ -138,7 +138,12 @@ fn normalize_signature(source: &str, event_id: Option<u32>, message: &str) -> St
 }
 
 /// Identifie les faux positifs connus et évalue la sévérité de base d'un événement.
-fn classify_event(source: &str, event_id: Option<u32>, level: &str, message: &str) -> (Severity, bool, Option<String>) {
+fn classify_event(
+    source: &str,
+    event_id: Option<u32>,
+    level: &str,
+    message: &str,
+) -> (Severity, bool, Option<String>) {
     let src_lower = source.to_lowercase();
     let msg_lower = message.to_lowercase();
 
@@ -147,10 +152,15 @@ fn classify_event(source: &str, event_id: Option<u32>, level: &str, message: &st
         return (
             Severity::Noise,
             true,
-            Some("Événement Windows 10016 bénin et documenté par Microsoft (permissions DCOM).".into()),
+            Some(
+                "Événement Windows 10016 bénin et documenté par Microsoft (permissions DCOM)."
+                    .into(),
+            ),
         );
     }
-    if src_lower.contains("metadata staging") || (src_lower.contains("device") && event_id == Some(131)) {
+    if src_lower.contains("metadata staging")
+        || (src_lower.contains("device") && event_id == Some(131))
+    {
         return (
             Severity::Noise,
             true,
@@ -547,10 +557,7 @@ fn collect_linux_events(days: u32) -> Result<Vec<RawLogEvent>, String> {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        let priority = val
-            .get("PRIORITY")
-            .and_then(|v| v.as_str())
-            .unwrap_or("4");
+        let priority = val.get("PRIORITY").and_then(|v| v.as_str()).unwrap_or("4");
         let level = match priority {
             "0" | "1" | "2" => "Critical",
             "3" => "Error",
@@ -686,25 +693,22 @@ RÈGLES STRICTES :
                 ]
             });
 
-            let resp = client
-                .post(&url)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("Impossible de joindre Ollama sur {url} (Ollama est-il lancé ?) : {e}"))?;
+            let resp = client.post(&url).json(&body).send().await.map_err(|e| {
+                format!("Impossible de joindre Ollama sur {url} (Ollama est-il lancé ?) : {e}")
+            })?;
 
             if !resp.status().is_success() {
-                return Err(format!("Ollama a répondu avec le statut HTTP {}", resp.status()));
+                return Err(format!(
+                    "Ollama a répondu avec le statut HTTP {}",
+                    resp.status()
+                ));
             }
 
             let val: serde_json::Value = resp
                 .json()
                 .await
                 .map_err(|e| format!("Réponse Ollama invalide : {e}"))?;
-            val["message"]["content"]
-                .as_str()
-                .unwrap_or("")
-                .to_string()
+            val["message"]["content"].as_str().unwrap_or("").to_string()
         }
         AiProvider::OpenaiCompatible => {
             let url = format!("{}/chat/completions", config.endpoint.trim_end_matches('/'));
@@ -731,7 +735,10 @@ RÈGLES STRICTES :
                 .map_err(|e| format!("Impossible de joindre l'API IA ({url}) : {e}"))?;
 
             if !resp.status().is_success() {
-                return Err(format!("L'API IA a répondu avec le statut HTTP {}", resp.status()));
+                return Err(format!(
+                    "L'API IA a répondu avec le statut HTTP {}",
+                    resp.status()
+                ));
             }
 
             let val: serde_json::Value = resp
@@ -813,7 +820,8 @@ mod tests {
                 event_id: Some(153),
                 level: "Warning".into(),
                 timestamp: "2026-12-12T10:00:00Z".into(),
-                message: "The IO operation at logical block address 0x1234 for Disk 0 was retried.".into(),
+                message: "The IO operation at logical block address 0x1234 for Disk 0 was retried."
+                    .into(),
             },
         ];
 

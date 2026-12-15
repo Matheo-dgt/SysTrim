@@ -264,6 +264,7 @@ export interface HealthReport {
   os_family: string;
   health_score: number;
   cpu_brand: string;
+  cpu_temp_c: number | null;
   cpu_usage_percent: number;
   ram_used_gb: number;
   ram_total_gb: number;
@@ -288,4 +289,19 @@ export interface HealthAiReport {
   summary: string;
   advice: HealthAiAdvice[];
   raw_response: string | null;
+}
+
+export interface TelemetrySample {
+  timestamp: string;
+  cpu_temp_c: number | null;
+  cpu_usage_percent: number;
+  gpu_temp_c: number | null;
+  gpu_usage_percent: number | null;
+  ram_used_percent: number;
+}
+
+export interface TelemetryHistoryResponse {
+  window_minutes: number;
+  sample_interval_secs: number;
+  samples: TelemetrySample[];
 }

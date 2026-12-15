@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Battery,
   Bot,
+  ChevronRight,
   Cpu,
   Download,
   HardDrive,
@@ -18,6 +19,10 @@ import type {
   HealthReport,
   ThermalStatus,
 } from "../types/systrim";
+import {
+  TelemetryHistoryModal,
+  type ComponentFocus,
+} from "./TelemetryHistoryModal";
 import { Badge, type BadgeTone } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { Panel } from "./ui/Panel";
@@ -42,6 +47,7 @@ export function HealthView({ onGoToDiskScanner }: HealthViewProps) {
   const [loading, setLoading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [historyFocus, setHistoryFocus] = useState<ComponentFocus | null>(null);
 
   const [provider, setProvider] = useState<AiProvider>("ollama");
   const [endpoint, setEndpoint] = useState("http://localhost:11434");
@@ -201,15 +207,34 @@ export function HealthView({ onGoToDiskScanner }: HealthViewProps) {
               </p>
             </div>
 
-            <div className="p-4">
-              <p className="text-xs text-ink-muted">Processeur (CPU)</p>
-              <p className="mt-1 font-mono text-2xl font-bold text-ink tabular-nums">
-                {report.cpu_usage_percent} %
-              </p>
+            <button
+              type="button"
+              onClick={() => setHistoryFocus("cpu")}
+              className="group p-4 text-left transition-colors hover:bg-cobalt-soft/45"
+            >
+              <div className="flex items-center justify-between text-xs text-ink-muted">
+                <span>Processeur (CPU)</span>
+                <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-cobalt">
+                  Historique
+                  <ChevronRight className="h-3 w-3" aria-hidden="true" />
+                </span>
+              </div>
+              <div className="mt-1 flex items-baseline gap-2.5">
+                <span className="font-mono text-2xl font-bold text-ink tabular-nums">
+                  {report.cpu_temp_c !== null
+                    ? `${report.cpu_temp_c.toFixed(1)} °C`
+                    : `${report.cpu_usage_percent} %`}
+                </span>
+                {report.cpu_temp_c !== null && (
+                  <span className="font-mono text-xs text-ink-muted tabular-nums">
+                    {report.cpu_usage_percent} % charge
+                  </span>
+                )}
+              </div>
               <p className="mt-0.5 truncate text-xs text-ink-subtle">
                 {report.cpu_brand}
               </p>
-            </div>
+            </button>
 
             <div className="p-4">
               <p className="text-xs text-ink-muted">Mémoire vive</p>
@@ -299,7 +324,7 @@ export function HealthView({ onGoToDiskScanner }: HealthViewProps) {
             )}
           </section>
 
-          {/* GPU Details if detected */}
+          {/* GPU Details if detected — clickable for history */}
           {report.gpu && (
             <section aria-labelledby="gpu-heading">
               <h3
@@ -309,44 +334,54 @@ export function HealthView({ onGoToDiskScanner }: HealthViewProps) {
                 <Cpu className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
                 Carte graphique détectée
               </h3>
-              <Panel className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-                <div>
-                  <p className="text-sm font-semibold text-ink">
-                    {report.gpu.name}
-                  </p>
-                  <p className="mt-1 font-mono text-xs text-ink-muted">
-                    {report.gpu.vram_used_mb !== null &&
-                    report.gpu.vram_total_mb !== null
-                      ? `VRAM : ${report.gpu.vram_used_mb} / ${report.gpu.vram_total_mb} Mo`
-                      : "VRAM non renseignée"}
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {report.gpu.temperature_c !== null && (
-                    <Badge
-                      tone={
-                        report.gpu.temperature_c >= 85
-                          ? "danger"
-                          : report.gpu.temperature_c >= 72
-                            ? "warn"
-                            : "safe"
-                      }
-                      mono
-                    >
-                      {report.gpu.temperature_c} °C
-                    </Badge>
-                  )}
-                  {report.gpu.utilization_percent !== null && (
-                    <Badge tone="neutral" mono>
-                      Charge {report.gpu.utilization_percent} %
-                    </Badge>
-                  )}
-                  {report.gpu.fan_percent !== null && (
-                    <Badge tone="neutral" mono>
-                      Ventilo {report.gpu.fan_percent} %
-                    </Badge>
-                  )}
-                </div>
+              <Panel className="overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setHistoryFocus("gpu")}
+                  className="flex w-full flex-wrap items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-cobalt-soft/45"
+                >
+                  <div>
+                    <p className="text-sm font-semibold text-ink">
+                      {report.gpu.name}
+                    </p>
+                    <p className="mt-1 font-mono text-xs text-ink-muted">
+                      {report.gpu.vram_used_mb !== null &&
+                      report.gpu.vram_total_mb !== null
+                        ? `VRAM : ${report.gpu.vram_used_mb} / ${report.gpu.vram_total_mb} Mo`
+                        : "VRAM non renseignée"}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {report.gpu.temperature_c !== null && (
+                      <Badge
+                        tone={
+                          report.gpu.temperature_c >= 85
+                            ? "danger"
+                            : report.gpu.temperature_c >= 72
+                              ? "warn"
+                              : "safe"
+                        }
+                        mono
+                      >
+                        {report.gpu.temperature_c} °C
+                      </Badge>
+                    )}
+                    {report.gpu.utilization_percent !== null && (
+                      <Badge tone="neutral" mono>
+                        Charge {report.gpu.utilization_percent} %
+                      </Badge>
+                    )}
+                    {report.gpu.fan_percent !== null && (
+                      <Badge tone="neutral" mono>
+                        Ventilo {report.gpu.fan_percent} %
+                      </Badge>
+                    )}
+                    <span className="ml-1 inline-flex items-center gap-0.5 text-xs font-medium text-cobalt">
+                      Historique
+                      <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                  </div>
+                </button>
               </Panel>
             </section>
           )}
@@ -592,6 +627,18 @@ export function HealthView({ onGoToDiskScanner }: HealthViewProps) {
               </div>
             )}
           </Panel>
+
+          {historyFocus && (
+            <TelemetryHistoryModal
+              focus={historyFocus}
+              componentName={
+                historyFocus === "cpu"
+                  ? report.cpu_brand
+                  : (report.gpu?.name ?? "GPU")
+              }
+              onClose={() => setHistoryFocus(null)}
+            />
+          )}
         </>
       )}
     </div>

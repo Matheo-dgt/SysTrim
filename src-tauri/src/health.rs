@@ -1,4 +1,5 @@
 use crate::diagnostics::{AiConfig, AiProvider};
+use crate::telemetry_history::{push_sample, TelemetrySample};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sysinfo::{Components, Disks, System};
@@ -55,6 +56,7 @@ pub struct HealthReport {
     pub os_family: String,
     pub health_score: u8,
     pub cpu_brand: String,
+    pub cpu_temp_c: Option<f32>,
     pub cpu_usage_percent: f32,
     pub ram_used_gb: f32,
     pub ram_total_gb: f32,
@@ -176,26 +178,63 @@ fn query_nvidia_gpu() -> Option<GpuTelemetry> {
 }
 
 #[cfg(target_os = "windows")]
-fn query_windows_extra_sensors() -> (Vec<ThermalSensor>, BatteryHealth, Vec<(String, String)>) {
+fn query_windows_extra_sensors(
+) -> (
+    Option<f32>,
+    Vec<ThermalSensor>,
+    BatteryHealth,
+    Vec<(String, String)>,
+) {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
     let script = r#"$out = [PSCustomObject]@{
+    cpu_temp = $null
     temps = @()
     battery_present = $false
     battery_charge = $null
     battery_status = 'Secteur / PC fixe'
     smart = @()
 }
+# 1. LibreHardwareMonitor / OpenHardwareMonitor (température CPU Package exacte si lancé)
+foreach ($ns in @('root/LibreHardwareMonitor', 'root/OpenHardwareMonitor')) {
+    if ($null -eq $out.cpu_temp) {
+        try {
+            $lhm = Get-CimInstance -Namespace $ns -ClassName Sensor -ErrorAction Stop |
+                Where-Object { $_.SensorType -eq 'Temperature' -and ($_.Name -match 'CPU Package|Core \(Tctl|Package') } |
+                Select-Object -First 1
+            if ($lhm -and $lhm.Value -gt 5 -and $lhm.Value -lt 125) {
+                $out.cpu_temp = [Math]::Round([double]$lhm.Value, 1)
+                $out.temps += [PSCustomObject]@{ label="CPU ($($lhm.Name))"; temp=$out.cpu_temp }
+            }
+        } catch {}
+    }
+}
+# 2. Compteur de performance thermique Windows (souvent lisible SANS droits administrateur)
 try {
-    $tz = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop
-    foreach ($z in $tz) {
-        $c = [Math]::Round(($z.CurrentTemperature / 10.0) - 273.15, 1)
-        if ($c -gt 5 -and $c -lt 125) {
-            $out.temps += [PSCustomObject]@{ label=$z.InstanceName; temp=$c }
+    $perfZones = Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction Stop
+    foreach ($z in $perfZones) {
+        if ($z.Temperature -gt 273 -and $z.Temperature -lt 400) {
+            $c = [Math]::Round($z.Temperature - 273.15, 1)
+            $lbl = if ($z.Name) { "Zone thermique ($($z.Name))" } else { 'Zone thermique CPU/Carte mère' }
+            $out.temps += [PSCustomObject]@{ label=$lbl; temp=$c }
+            if ($null -eq $out.cpu_temp) { $out.cpu_temp = $c }
         }
     }
 } catch {}
+# 3. Fallback WMI ACPI (avec droits administrateur)
+if ($out.temps.Count -eq 0) {
+    try {
+        $tz = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop
+        foreach ($z in $tz) {
+            $c = [Math]::Round(($z.CurrentTemperature / 10.0) - 273.15, 1)
+            if ($c -gt 5 -and $c -lt 125) {
+                $out.temps += [PSCustomObject]@{ label="Zone ACPI ($($z.InstanceName))"; temp=$c }
+                if ($null -eq $out.cpu_temp) { $out.cpu_temp = $c }
+            }
+        }
+    } catch {}
+}
 try {
     $bat = Get-CimInstance Win32_Battery -ErrorAction Stop | Select-Object -First 1
     if ($bat) {
@@ -224,7 +263,7 @@ $out | ConvertTo-Json -Compress"#;
         .creation_flags(0x0800_0000)
         .output()
     else {
-        return (vec![], default_bat, vec![]);
+        return (None, vec![], default_bat, vec![]);
     };
 
     #[derive(Deserialize)]
@@ -239,6 +278,7 @@ $out | ConvertTo-Json -Compress"#;
     }
     #[derive(Deserialize)]
     struct RawOut {
+        cpu_temp: Option<f32>,
         temps: Option<Vec<RawTemp>>,
         battery_present: Option<bool>,
         battery_charge: Option<u8>,
@@ -248,16 +288,15 @@ $out | ConvertTo-Json -Compress"#;
 
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let Ok(parsed) = serde_json::from_str::<RawOut>(&stdout) else {
-        return (vec![], default_bat, vec![]);
+        return (None, vec![], default_bat, vec![]);
     };
 
     let sensors = parsed
         .temps
         .unwrap_or_default()
         .into_iter()
-        .enumerate()
-        .map(|(i, t)| ThermalSensor {
-            label: format!("Zone thermique ACPI #{} ({})", i + 1, t.label),
+        .map(|t| ThermalSensor {
+            label: t.label,
             temperature_c: t.temp,
             max_c: None,
             critical_c: Some(100.0),
@@ -281,7 +320,7 @@ $out | ConvertTo-Json -Compress"#;
         .map(|s| (s.model, s.status))
         .collect();
 
-    (sensors, battery, smart)
+    (parsed.cpu_temp, sensors, battery, smart)
 }
 
 #[cfg(target_os = "linux")]
@@ -381,22 +420,25 @@ pub fn collect_health_report() -> HealthReport {
         }
     }
 
-    // 3. Compléments spécifiques OS (ACPI / Batterie / SMART)
+    // 3. Compléments spécifiques OS (CPU / ACPI / Batterie / SMART)
     #[cfg(target_os = "windows")]
-    let (extra_sensors, battery, smart_list) = query_windows_extra_sensors();
+    let (win_cpu_temp, extra_sensors, battery, smart_list) = query_windows_extra_sensors();
     #[cfg(target_os = "windows")]
     {
-        if sensors.len() <= 1 {
-            sensors.extend(extra_sensors);
+        for extra in extra_sensors {
+            if !sensors.iter().any(|s| s.label == extra.label) {
+                sensors.push(extra);
+            }
         }
     }
 
     #[cfg(target_os = "linux")]
-    let (battery, smart_list): (BatteryHealth, Vec<(String, String)>) =
-        (query_linux_battery(), vec![]);
+    let (win_cpu_temp, battery, smart_list): (Option<f32>, BatteryHealth, Vec<(String, String)>) =
+        (None, query_linux_battery(), vec![]);
 
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    let (battery, smart_list): (BatteryHealth, Vec<(String, String)>) = (
+    let (win_cpu_temp, battery, smart_list): (Option<f32>, BatteryHealth, Vec<(String, String)>) = (
+        None,
         BatteryHealth {
             present: false,
             charge_percent: None,
@@ -405,6 +447,21 @@ pub fn collect_health_report() -> HealthReport {
         },
         vec![],
     );
+
+    let cpu_temp_c = win_cpu_temp.or_else(|| {
+        sensors
+            .iter()
+            .find(|s| {
+                let l = s.label.to_lowercase();
+                l.contains("cpu")
+                    || l.contains("package")
+                    || l.contains("tctl")
+                    || l.contains("core")
+                    || l.contains("k10temp")
+                    || l.contains("therm")
+            })
+            .map(|s| s.temperature_c)
+    });
 
     let default_smart = smart_list
         .first()
@@ -437,9 +494,9 @@ pub fn collect_health_report() -> HealthReport {
         })
         .collect();
 
-    let sensor_note = if sensors.is_empty() {
+    let sensor_note = if cpu_temp_c.is_none() {
         Some(
-            "Aucun capteur thermique CPU n'a répondu sans droits administrateur. Sous Windows, lancez SysTrim en administrateur pour lire les zones ACPI, ou installez un pilote matériel compatible."
+            "La température CPU directe n'est pas exposée par le BIOS Windows sans pilote matériel. Lancez SysTrim en administrateur ou utilisez LibreHardwareMonitor en arrière-plan pour obtenir la température CPU Package exacte."
                 .into(),
         )
     } else {
@@ -449,11 +506,22 @@ pub fn collect_health_report() -> HealthReport {
     let os_family = crate::platform::current_os_family().to_string();
     let health_score = compute_health_score(&sensors, &disks, ram_percent, battery.wear_percent);
 
+    // Enregistre également ce point dans l'historique temps réel
+    push_sample(TelemetrySample {
+        timestamp: Utc::now(),
+        cpu_temp_c,
+        cpu_usage_percent: (cpu_usage_percent * 10.0).round() / 10.0,
+        gpu_temp_c: gpu.as_ref().and_then(|g| g.temperature_c),
+        gpu_usage_percent: gpu.as_ref().and_then(|g| g.utilization_percent),
+        ram_used_percent: (ram_percent * 10.0).round() / 10.0,
+    });
+
     HealthReport {
         generated_at: Utc::now(),
         os_family,
         health_score,
         cpu_brand,
+        cpu_temp_c,
         cpu_usage_percent: (cpu_usage_percent * 10.0).round() / 10.0,
         ram_used_gb: (ram_used_gb * 10.0).round() / 10.0,
         ram_total_gb: (ram_total_gb * 10.0).round() / 10.0,
@@ -463,6 +531,56 @@ pub fn collect_health_report() -> HealthReport {
         disks,
         battery,
         sensor_note,
+    }
+}
+
+/// Capture légère dédiée au sampler d'historique en arrière-plan (CPU, GPU, RAM toutes les 5 s).
+pub fn capture_quick_sample() -> TelemetrySample {
+    let mut sys = System::new();
+    sys.refresh_cpu_usage();
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    sys.refresh_cpu_usage();
+    sys.refresh_memory();
+
+    let cpu_usage_percent = (sys.global_cpu_usage() * 10.0).round() / 10.0;
+    let total_mem = sys.total_memory().max(1) as f32;
+    let ram_used_percent = ((sys.used_memory() as f32 / total_mem) * 1000.0).round() / 10.0;
+
+    let components = Components::new_with_refreshed_list();
+    let mut cpu_temp_c = components
+        .iter()
+        .find_map(|c| {
+            let l = c.label().to_lowercase();
+            let t = c.temperature()?;
+            if t > 5.0
+                && t < 125.0
+                && (l.contains("cpu")
+                    || l.contains("package")
+                    || l.contains("tctl")
+                    || l.contains("core")
+                    || l.contains("k10temp"))
+            {
+                Some((t * 10.0).round() / 10.0)
+            } else {
+                None
+            }
+        });
+
+    #[cfg(target_os = "windows")]
+    if cpu_temp_c.is_none() {
+        let (win_cpu, _, _, _) = query_windows_extra_sensors();
+        cpu_temp_c = win_cpu;
+    }
+
+    let gpu = query_nvidia_gpu();
+
+    TelemetrySample {
+        timestamp: Utc::now(),
+        cpu_temp_c,
+        cpu_usage_percent,
+        gpu_temp_c: gpu.as_ref().and_then(|g| g.temperature_c),
+        gpu_usage_percent: gpu.as_ref().and_then(|g| g.utilization_percent),
+        ram_used_percent,
     }
 }
 

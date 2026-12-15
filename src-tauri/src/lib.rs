@@ -6,6 +6,7 @@ mod platform;
 mod rules_loader;
 mod security;
 mod snapshot;
+mod telemetry_history;
 
 use diagnostics::{
     analyze_with_ai, collect_system_diagnostics, AiConfig, AiDiagnosisReport, DiagnosticDigest,
@@ -13,6 +14,7 @@ use diagnostics::{
 use disk_scanner::{clean_target_path, scan_disk_caches, CleanResult, DiskScanReport};
 use health::{analyze_health_with_ai, collect_health_report, HealthAiReport, HealthReport};
 use security::{run_audit, upgrade_single_package, SecurityAuditReport};
+use telemetry_history::{query_history, start_background_sampler, TelemetryHistoryResponse};
 
 use models::{ApplyReport, DiffItem, RuleStatus, Snapshot, SnapshotEntry, SystemInfo};
 use platform::{current_backend, current_os_family};
@@ -243,9 +245,18 @@ async fn analyze_health_ai(
     analyze_health_with_ai(report, config).await
 }
 
+#[tauri::command]
+fn get_telemetry_history(minutes: u32) -> TelemetryHistoryResponse {
+    query_history(minutes)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|_app| {
+            start_background_sampler();
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_system_info,
             list_rules,
@@ -261,6 +272,7 @@ pub fn run() {
             clean_disk_target,
             get_health_report,
             analyze_health_ai,
+            get_telemetry_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SysTrim Tauri application");

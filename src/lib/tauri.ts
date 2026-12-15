@@ -14,6 +14,7 @@ import type {
   SecurityAuditReport,
   Snapshot,
   SystemInfo,
+  TelemetryHistoryResponse,
 } from "../types/systrim";
 
 declare global {
@@ -946,6 +947,7 @@ export async function getHealthReport(): Promise<HealthReport> {
     os_family: mockOs,
     health_score: 82,
     cpu_brand: "AMD Ryzen 7 7840HS / Intel Core i7",
+    cpu_temp_c: 58.5,
     cpu_usage_percent: 18.4,
     ram_used_gb: 9.2,
     ram_total_gb: 16.0,
@@ -1046,5 +1048,40 @@ export async function analyzeHealthAi(
       },
     ],
     raw_response: null,
+  };
+}
+
+export async function getTelemetryHistory(
+  minutes: number
+): Promise<TelemetryHistoryResponse> {
+  if (isTauriRuntime()) {
+    return invoke<TelemetryHistoryResponse>("get_telemetry_history", {
+      minutes,
+    });
+  }
+
+  // Courbe réaliste en mode aperçu navigateur sur la période T demandée
+  const count = Math.min(60, Math.max(20, minutes));
+  const now = Date.now();
+  const stepMs = (minutes * 60 * 1000) / count;
+  const samples = Array.from({ length: count }, (_, i) => {
+    const t = new Date(now - (count - 1 - i) * stepMs);
+    const wave = Math.sin(i * 0.35) * 6 + Math.cos(i * 0.17) * 3;
+    return {
+      timestamp: t.toISOString(),
+      cpu_temp_c: Number((58 + wave).toFixed(1)),
+      cpu_usage_percent: Number(
+        Math.max(4, Math.min(96, 24 + wave * 2.4)).toFixed(1)
+      ),
+      gpu_temp_c: Number((66 + wave * 1.3).toFixed(1)),
+      gpu_usage_percent: Math.round(Math.max(2, Math.min(99, 30 + wave * 3))),
+      ram_used_percent: Number((56 + Math.sin(i * 0.1) * 4).toFixed(1)),
+    };
+  });
+
+  return {
+    window_minutes: minutes,
+    sample_interval_secs: 5,
+    samples,
   };
 }

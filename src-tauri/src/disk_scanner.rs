@@ -76,15 +76,15 @@ pub fn is_safe_cleanup_path(path: &Path) -> bool {
         return false;
     }
 
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .map(|n| n.to_lowercase())
-        .unwrap_or_default();
+    let file_name = s
+        .trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("");
 
     // Autorisé : dossiers de build/dépendances reconnus ou dossiers de cache explicites
     matches!(
-        file_name.as_str(),
+        file_name,
         "temp"
             | "tmp"
             | "d3dscache"

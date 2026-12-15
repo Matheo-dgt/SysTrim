@@ -1,4 +1,6 @@
 mod diagnostics;
+mod disk_scanner;
+mod health;
 mod models;
 mod platform;
 mod rules_loader;
@@ -8,6 +10,8 @@ mod snapshot;
 use diagnostics::{
     analyze_with_ai, collect_system_diagnostics, AiConfig, AiDiagnosisReport, DiagnosticDigest,
 };
+use disk_scanner::{clean_target_path, scan_disk_caches, CleanResult, DiskScanReport};
+use health::{analyze_health_with_ai, collect_health_report, HealthAiReport, HealthReport};
 use security::{run_audit, upgrade_single_package, SecurityAuditReport};
 
 use models::{ApplyReport, DiffItem, RuleStatus, Snapshot, SnapshotEntry, SystemInfo};
@@ -210,6 +214,35 @@ async fn upgrade_package(package_id: String) -> Result<String, String> {
         .map_err(|e| format!("Tâche de mise à jour interrompue : {e}"))?
 }
 
+#[tauri::command]
+async fn scan_disk(include_dev_projects: bool) -> Result<DiskScanReport, String> {
+    tauri::async_runtime::spawn_blocking(move || scan_disk_caches(include_dev_projects))
+        .await
+        .map_err(|e| format!("Scan disque interrompu : {e}"))
+}
+
+#[tauri::command]
+async fn clean_disk_target(path: String) -> Result<CleanResult, String> {
+    tauri::async_runtime::spawn_blocking(move || clean_target_path(&path))
+        .await
+        .map_err(|e| format!("Nettoyage interrompu : {e}"))?
+}
+
+#[tauri::command]
+async fn get_health_report() -> Result<HealthReport, String> {
+    tauri::async_runtime::spawn_blocking(collect_health_report)
+        .await
+        .map_err(|e| format!("Lecture capteurs interrompue : {e}"))
+}
+
+#[tauri::command]
+async fn analyze_health_ai(
+    report: HealthReport,
+    config: AiConfig,
+) -> Result<HealthAiReport, String> {
+    analyze_health_with_ai(report, config).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -224,6 +257,10 @@ pub fn run() {
             analyze_diagnostics_ai,
             run_security_audit,
             upgrade_package,
+            scan_disk,
+            clean_disk_target,
+            get_health_report,
+            analyze_health_ai,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SysTrim Tauri application");

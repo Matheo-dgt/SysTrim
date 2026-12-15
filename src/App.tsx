@@ -4,6 +4,8 @@ import {
   Cpu,
   Download,
   Eye,
+  HardDrive,
+  HeartPulse,
   History,
   Laptop,
   RefreshCw,
@@ -15,7 +17,9 @@ import {
   X,
 } from "lucide-react";
 import { DiagnosticsView } from "./components/DiagnosticsView";
+import { DiskScannerView } from "./components/DiskScannerView";
 import { DryRunModal } from "./components/DryRunModal";
+import { HealthView } from "./components/HealthView";
 import { RuleCard } from "./components/RuleCard";
 import { SecurityView } from "./components/SecurityView";
 import { SnapshotsView } from "./components/SnapshotsView";
@@ -43,7 +47,13 @@ import type {
   SystemInfo,
 } from "./types/systrim";
 
-type ActiveTab = "rules" | "diagnostics" | "security" | "snapshots";
+type ActiveTab =
+  | "health"
+  | "rules"
+  | "disk"
+  | "diagnostics"
+  | "security"
+  | "snapshots";
 
 const CATEGORIES: { id: RuleCategory | "all"; label: string }[] = [
   { id: "all", label: "Toutes" },
@@ -62,10 +72,20 @@ const RISK_FILTERS: { id: RiskLevel | "all"; label: string }[] = [
 ];
 
 const TAB_META: Record<ActiveTab, { title: string; subtitle: string }> = {
+  health: {
+    title: "Bilan de santé matériel",
+    subtitle:
+      "Surveillez les températures de vos composants, l'état de vos disques et votre batterie, avec analyse IA à la demande.",
+  },
   rules: {
     title: "Règles d'optimisation",
     subtitle:
       "Sélectionnez les réglages à auditer. Chaque modification est prévisualisée puis sauvegardée avant écriture.",
+  },
+  disk: {
+    title: "Scanner disque et caches",
+    subtitle:
+      "Repérez en quelques secondes les gigaoctets perdus dans vos caches système, shaders GPU et anciens dossiers de build.",
   },
   diagnostics: {
     title: "Diagnostic système et IA",
@@ -278,10 +298,20 @@ export default function App() {
     count?: number;
   }[] = [
     {
+      id: "health",
+      label: "Bilan de santé",
+      icon: HeartPulse,
+    },
+    {
       id: "rules",
       label: "Règles",
       icon: SlidersHorizontal,
       count: rules.length,
+    },
+    {
+      id: "disk",
+      label: "Scanner disque",
+      icon: HardDrive,
     },
     {
       id: "diagnostics",
@@ -470,7 +500,7 @@ export default function App() {
 
           <nav
             aria-label="Navigation mobile"
-            className="flex border-t border-line px-2"
+            className="flex overflow-x-auto border-t border-line px-2"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -481,7 +511,7 @@ export default function App() {
                   type="button"
                   onClick={() => setTab(item.id)}
                   aria-current={active ? "page" : undefined}
-                  className={`flex flex-1 items-center justify-center gap-1.5 border-b-2 py-2.5 text-xs font-medium transition-colors ${
+                  className={`flex shrink-0 items-center justify-center gap-1.5 border-b-2 px-3 py-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                     active
                       ? "border-cobalt text-cobalt"
                       : "border-transparent text-ink-muted"
@@ -616,6 +646,12 @@ export default function App() {
 
           {/* Active View */}
           <div className="mt-6">
+            {tab === "health" && (
+              <HealthView onGoToDiskScanner={() => setTab("disk")} />
+            )}
+
+            {tab === "disk" && <DiskScannerView />}
+
             {tab === "rules" && (
               <div className="space-y-4">
                 {/* Filter & Search Toolbar */}

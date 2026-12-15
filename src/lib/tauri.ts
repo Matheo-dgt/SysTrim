@@ -4,8 +4,12 @@ import type {
   AiConfig,
   AiDiagnosisReport,
   ApplyReport,
+  CleanResult,
   DiagnosticDigest,
   DiffItem,
+  DiskScanReport,
+  HealthAiReport,
+  HealthReport,
   RuleStatus,
   SecurityAuditReport,
   Snapshot,
@@ -821,4 +825,226 @@ export async function upgradePackage(packageId: string): Promise<string> {
   }
   await new Promise((r) => setTimeout(r, 600));
   return `Simulation : ${packageId} mis à jour avec succès.`;
+}
+
+let mockDiskTargets: DiskScanReport["targets"] | null = null;
+
+export async function scanDisk(
+  includeDevProjects: boolean
+): Promise<DiskScanReport> {
+  if (isTauriRuntime()) {
+    return invoke<DiskScanReport>("scan_disk", { includeDevProjects });
+  }
+  await new Promise((r) => setTimeout(r, 350));
+
+  const baseTargets: DiskScanReport["targets"] =
+    mockOs === "windows"
+      ? [
+          {
+            id: "win.temp",
+            name: "Fichiers temporaires Windows (%TEMP%)",
+            category: "system_cache",
+            path: "C:\\Users\\mathe\\AppData\\Local\\Temp",
+            size_bytes: 1_840_000_000,
+            file_count: 4218,
+            safe_to_clean: true,
+            description:
+              "Fichiers temporaires créés par les installateurs et applications.",
+          },
+          {
+            id: "win.nvidia_dxcache",
+            name: "Cache shaders NVIDIA (DXCache)",
+            category: "gpu_shader",
+            path: "C:\\Users\\mathe\\AppData\\Local\\NVIDIA\\DXCache",
+            size_bytes: 910_000_000,
+            file_count: 612,
+            safe_to_clean: true,
+            description:
+              "Cache de shaders NVIDIA régénéré automatiquement au lancement des jeux.",
+          },
+          {
+            id: "dev.cargo_cache",
+            name: "Cache crates Rust (.cargo/registry/cache)",
+            category: "dev_cache",
+            path: "C:\\Users\\mathe\\.cargo\\registry\\cache",
+            size_bytes: 640_000_000,
+            file_count: 1180,
+            safe_to_clean: true,
+            description:
+              "Archives .crate téléchargées par Cargo (retéléchargées au besoin).",
+          },
+          ...(includeDevProjects
+            ? [
+                {
+                  id: "stale.oldapp.node_modules",
+                  name: "ancien-projet-web / node_modules",
+                  category: "stale_project" as const,
+                  path: "C:\\Users\\mathe\\Documents\\Projets\\ancien-projet-web\\node_modules",
+                  size_bytes: 1_120_000_000,
+                  file_count: 28410,
+                  safe_to_clean: true,
+                  description:
+                    "Inactif depuis plus de 30 jours — régénérable via pnpm install.",
+                },
+              ]
+            : []),
+        ]
+      : [
+          {
+            id: "linux.thumbnails",
+            name: "Cache de miniatures (~/.cache/thumbnails)",
+            category: "system_cache",
+            path: "/home/user/.cache/thumbnails",
+            size_bytes: 420_000_000,
+            file_count: 3120,
+            safe_to_clean: true,
+            description: "Miniatures générées par le gestionnaire de fichiers.",
+          },
+          {
+            id: "linux.mesa_shaders",
+            name: "Cache shaders GPU Mesa",
+            category: "gpu_shader",
+            path: "/home/user/.cache/mesa_shader_cache",
+            size_bytes: 580_000_000,
+            file_count: 890,
+            safe_to_clean: true,
+            description: "Shaders OpenGL/Vulkan régénérés automatiquement.",
+          },
+        ];
+
+  mockDiskTargets = baseTargets;
+  return {
+    generated_at: new Date().toISOString(),
+    scan_duration_ms: 142,
+    total_reclaimable_bytes: baseTargets.reduce((s, t) => s + t.size_bytes, 0),
+    targets: baseTargets,
+  };
+}
+
+export async function cleanDiskTarget(path: string): Promise<CleanResult> {
+  if (isTauriRuntime()) {
+    return invoke<CleanResult>("clean_disk_target", { path });
+  }
+  await new Promise((r) => setTimeout(r, 400));
+  const target = mockDiskTargets?.find((t) => t.path === path);
+  const freed = target?.size_bytes ?? 0;
+  return {
+    path,
+    freed_bytes: freed,
+    removed_entries: target?.file_count ?? 1,
+    warnings: [],
+  };
+}
+
+export async function getHealthReport(): Promise<HealthReport> {
+  if (isTauriRuntime()) {
+    return invoke<HealthReport>("get_health_report");
+  }
+  await new Promise((r) => setTimeout(r, 300));
+  return {
+    generated_at: new Date().toISOString(),
+    os_family: mockOs,
+    health_score: 82,
+    cpu_brand: "AMD Ryzen 7 7840HS / Intel Core i7",
+    cpu_usage_percent: 18.4,
+    ram_used_gb: 9.2,
+    ram_total_gb: 16.0,
+    uptime_hours: 14,
+    sensors: [
+      {
+        label: "CPU Package",
+        temperature_c: 58.5,
+        max_c: 74.0,
+        critical_c: 95.0,
+        status: "normal",
+      },
+      {
+        label: "GPU (NVIDIA GeForce RTX 4060)",
+        temperature_c: 74.0,
+        max_c: 83.0,
+        critical_c: 90.0,
+        status: "warm",
+      },
+      {
+        label: "SSD NVMe Principal",
+        temperature_c: 44.0,
+        max_c: 52.0,
+        critical_c: 70.0,
+        status: "normal",
+      },
+    ],
+    gpu: {
+      name: "NVIDIA GeForce RTX 4060 Laptop GPU",
+      temperature_c: 74.0,
+      utilization_percent: 32,
+      vram_used_mb: 2450,
+      vram_total_mb: 8192,
+      fan_percent: 48,
+    },
+    disks: [
+      {
+        name: "NVMe SSD 1 To",
+        mount_point: mockOs === "windows" ? "C:\\" : "/",
+        fs_type: mockOs === "windows" ? "NTFS" : "ext4",
+        total_gb: 953.0,
+        used_gb: 829.0,
+        free_percent: 13,
+        smart_status: "OK",
+      },
+    ],
+    battery: {
+      present: true,
+      charge_percent: 84,
+      status: "En charge / Secteur",
+      wear_percent: 12,
+    },
+    sensor_note: null,
+  };
+}
+
+export async function analyzeHealthAi(
+  report: HealthReport,
+  config: AiConfig
+): Promise<HealthAiReport> {
+  if (isTauriRuntime()) {
+    return invoke<HealthAiReport>("analyze_health_ai", { report, config });
+  }
+  await new Promise((r) => setTimeout(r, 650));
+  return {
+    provider_used:
+      config.provider === "ollama"
+        ? "Ollama (Local — Aperçu)"
+        : "API compatible OpenAI (Aperçu)",
+    model_used: config.model,
+    summary: `Votre machine affiche un score de santé de ${report.health_score}/100. Les températures CPU et SSD sont saines, mais la température GPU (74 °C à faible charge) et l'espace libre sur votre disque principal méritent une action rapide.`,
+    advice: [
+      {
+        component: "GPU",
+        status: "À surveiller",
+        diagnosis:
+          "74 °C pour 32 % d'utilisation suggère un léger encrassement des ventilateurs ou un profil ventilation silencieux.",
+        actions: [
+          "Dépoussiérez les grilles d'aération et vérifiez que l'arrière du PC est bien dégagé.",
+          "Vérifiez si une application en arrière-plan sollicite le GPU dédié au repos.",
+        ],
+      },
+      {
+        component: "Stockage",
+        status: "À surveiller",
+        diagnosis:
+          "Un SSD NVMe sous 15 % d'espace libre ralentit en écriture et s'use plus vite (moins de blocs libres pour le wear-leveling).",
+        actions: [
+          "Ouvrez le Scanner disque de SysTrim pour récupérer facilement plusieurs Go de caches et dossiers node_modules inactifs.",
+        ],
+      },
+      {
+        component: "CPU & Mémoire",
+        status: "Bon",
+        diagnosis:
+          "Température CPU maîtrisée (58,5 °C) et utilisation RAM cohérente.",
+        actions: ["Aucune intervention urgente nécessaire."],
+      },
+    ],
+    raw_response: null,
+  };
 }

@@ -191,3 +191,101 @@ export interface SecurityAuditReport {
   drivers: DriverInfo[];
   listening_ports: ListeningPort[];
 }
+
+export type DiskCategory =
+  | "system_cache"
+  | "gpu_shader"
+  | "dev_cache"
+  | "stale_project";
+
+export interface DiskTarget {
+  id: string;
+  name: string;
+  category: DiskCategory;
+  path: string;
+  size_bytes: number;
+  file_count: number;
+  safe_to_clean: boolean;
+  description: string;
+}
+
+export interface DiskScanReport {
+  generated_at: string;
+  scan_duration_ms: number;
+  total_reclaimable_bytes: number;
+  targets: DiskTarget[];
+}
+
+export interface CleanResult {
+  path: string;
+  freed_bytes: number;
+  removed_entries: number;
+  warnings: string[];
+}
+
+export type ThermalStatus = "normal" | "warm" | "hot";
+
+export interface ThermalSensor {
+  label: string;
+  temperature_c: number;
+  max_c: number | null;
+  critical_c: number | null;
+  status: ThermalStatus;
+}
+
+export interface GpuTelemetry {
+  name: string;
+  temperature_c: number | null;
+  utilization_percent: number | null;
+  vram_used_mb: number | null;
+  vram_total_mb: number | null;
+  fan_percent: number | null;
+}
+
+export interface DiskHealth {
+  name: string;
+  mount_point: string;
+  fs_type: string;
+  total_gb: number;
+  used_gb: number;
+  free_percent: number;
+  smart_status: string;
+}
+
+export interface BatteryHealth {
+  present: boolean;
+  charge_percent: number | null;
+  status: string;
+  wear_percent: number | null;
+}
+
+export interface HealthReport {
+  generated_at: string;
+  os_family: string;
+  health_score: number;
+  cpu_brand: string;
+  cpu_usage_percent: number;
+  ram_used_gb: number;
+  ram_total_gb: number;
+  uptime_hours: number;
+  sensors: ThermalSensor[];
+  gpu: GpuTelemetry | null;
+  disks: DiskHealth[];
+  battery: BatteryHealth;
+  sensor_note: string | null;
+}
+
+export interface HealthAiAdvice {
+  component: string;
+  status: string;
+  diagnosis: string;
+  actions: string[];
+}
+
+export interface HealthAiReport {
+  provider_used: string;
+  model_used: string;
+  summary: string;
+  advice: HealthAiAdvice[];
+  raw_response: string | null;
+}

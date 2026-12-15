@@ -556,6 +556,7 @@ pub fn capture_quick_sample() -> TelemetrySample {
     let ram_used_percent = ((sys.used_memory() as f32 / total_mem) * 1000.0).round() / 10.0;
 
     let components = Components::new_with_refreshed_list();
+    #[allow(unused_mut)]
     let mut cpu_temp_c = components.iter().find_map(|c| {
         let l = c.label().to_lowercase();
         let t = c.temperature()?;

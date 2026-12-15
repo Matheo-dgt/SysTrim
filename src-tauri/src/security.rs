@@ -88,6 +88,7 @@ pub fn compute_security_score(
 }
 
 /// Calcule l'ancienneté approximative en mois d'une date ISO `YYYY-MM-DD`.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn calculate_age_months(date_str: &str, today: NaiveDate) -> Option<i64> {
     let parsed = NaiveDate::parse_from_str(date_str.trim(), "%Y-%m-%d").ok()?;
     let days = (today - parsed).num_days();
@@ -98,6 +99,7 @@ pub fn calculate_age_months(date_str: &str, today: NaiveDate) -> Option<i64> {
 }
 
 /// Parse la sortie tabulaire de `winget upgrade` de façon robuste.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn parse_winget_upgrade_output(stdout: &str) -> Vec<OutdatedPackage> {
     let mut results = Vec::new();
     let mut in_table = false;

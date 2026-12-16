@@ -1,169 +1,8 @@
-use chrono::{DateTime, NaiveDate, Utc};
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum CheckStatus {
-    Pass,
-    Warn,
-    Fail,
-    Unknown,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SecurityCheck {
-    pub id: String,
-    pub name: String,
-    pub status: CheckStatus,
-    pub detail: String,
-    pub recommendation: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OutdatedPackage {
-    pub name: String,
-    pub package_id: String,
-    pub installed_version: String,
-    pub available_version: String,
-    pub source: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DriverInfo {
-    pub device_name: String,
-    pub provider: String,
-    pub device_class: String,
-    pub version: String,
-    pub driver_date: String,
-    pub age_months: Option<i64>,
-    pub is_old: bool,
-    pub note: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ListeningPort {
-    pub protocol: String,
-    pub address: String,
-    pub port: u16,
-    pub process_name: String,
-    pub exposed_externally: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SecurityAuditReport {
-    pub generated_at: DateTime<Utc>,
-    pub os_family: String,
-    pub security_score: u8,
-    pub hygiene_checks: Vec<SecurityCheck>,
-    pub outdated_packages: Vec<OutdatedPackage>,
-    pub drivers: Vec<DriverInfo>,
-    pub listening_ports: Vec<ListeningPort>,
-}
-
-/// Calcule un score transparent et déterministe sur 100 à partir des contrôles réels.
-pub fn compute_security_score(
-    checks: &[SecurityCheck],
-    outdated_count: usize,
-    old_driver_count: usize,
-    exposed_port_count: usize,
-) -> u8 {
-    let mut score: i32 = 100;
-
-    for check in checks {
-        match check.status {
-            CheckStatus::Fail => score -= 18,
-            CheckStatus::Warn => score -= 8,
-            CheckStatus::Pass | CheckStatus::Unknown => {}
-        }
-    }
-
-    // Pénalité plafonnée pour les logiciels obsolètes et pilotes anciens
-    score -= (outdated_count.min(10) as i32) * 2;
-    score -= (old_driver_count.min(4) as i32) * 4;
-    if exposed_port_count > 5 {
-        score -= 6;
-    }
-
-    score.clamp(0, 100) as u8
-}
-
-/// Calcule l'ancienneté approximative en mois d'une date ISO `YYYY-MM-DD`.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub fn calculate_age_months(date_str: &str, today: NaiveDate) -> Option<i64> {
-    let parsed = NaiveDate::parse_from_str(date_str.trim(), "%Y-%m-%d").ok()?;
-    let days = (today - parsed).num_days();
-    if days < 0 {
-        return Some(0);
-    }
-    Some(days / 30)
-}
-
-/// Parse la sortie tabulaire de `winget upgrade` de façon robuste.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub fn parse_winget_upgrade_output(stdout: &str) -> Vec<OutdatedPackage> {
-    let mut results = Vec::new();
-    let mut in_table = false;
-
-    for raw_line in stdout.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with("----") {
-            in_table = true;
-            continue;
-        }
-        if !in_table {
-            continue;
-        }
-        // Fin de tableau (ex. "5 mises à niveau disponibles." / "5 upgrades available.")
-        if line
-            .chars()
-            .next()
-            .map(|c| c.is_ascii_digit())
-            .unwrap_or(false)
-            && !line.contains('.')
-        {
-            break;
-        }
-
-        // Colonnes séparées par 2+ espaces : Name | Id | Version | Available | Source
-        let cols: Vec<&str> = line
-            .split("  ")
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .collect();
-
-        if cols.len() >= 4 {
-            let name = cols[0].to_string();
-            let package_id = cols[1].to_string();
-            let installed_version = cols[2].to_string();
-            let available_version = cols[3].to_string();
-            let source = cols.get(4).copied().unwrap_or("winget").to_string();
-
-            if package_id.contains('.') && installed_version != available_version {
-                results.push(OutdatedPackage {
-                    name,
-                    package_id,
-                    installed_version,
-                    available_version,
-                    source,
-                });
-            }
-        }
-    }
-
-    results
-}
-
-/// Valide un identifiant de paquet avant de le passer à `winget` ou au gestionnaire système.
-pub fn is_safe_package_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
-}
+use crate::domain::security::{
+    compute_security_score, is_safe_package_id, CheckStatus, DriverInfo, ListeningPort,
+    OutdatedPackage, SecurityAuditReport, SecurityCheck,
+};
+use chrono::Utc;
 
 pub fn run_audit() -> Result<SecurityAuditReport, String> {
     #[cfg(target_os = "windows")]
@@ -250,7 +89,6 @@ pub fn upgrade_single_package(package_id: &str) -> Result<String, String> {
         use std::os::windows::process::CommandExt;
         use std::process::Command;
 
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let output = Command::new("winget")
             .args([
                 "upgrade",
@@ -261,17 +99,18 @@ pub fn upgrade_single_package(package_id: &str) -> Result<String, String> {
                 "--accept-package-agreements",
                 "--accept-source-agreements",
             ])
-            .creation_flags(CREATE_NO_WINDOW)
+            .creation_flags(0x0800_0000)
             .output()
             .map_err(|e| format!("Impossible d'exécuter winget : {e}"))?;
 
         if output.status.success() {
-            Ok(format!("Paquet {package_id} mis à jour via winget."))
-        } else {
-            let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            let out = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            Err(format!("Échec winget pour {package_id} : {out} {err}"))
+            return Ok(format!("Paquet {package_id} mis à jour via winget."));
         }
+        Err(format!(
+            "Échec winget pour {package_id} : {} {}",
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
     }
 
     #[cfg(target_os = "linux")]
@@ -287,19 +126,14 @@ pub fn upgrade_single_package(package_id: &str) -> Result<String, String> {
     }
 }
 
-// ============================================================================
-// Implémentation Windows
-// ============================================================================
-
 #[cfg(target_os = "windows")]
 fn run_powershell(script: &str) -> Option<String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let output = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .creation_flags(CREATE_NO_WINDOW)
+        .creation_flags(0x0800_0000)
         .output()
         .ok()?;
     Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
@@ -307,6 +141,8 @@ fn run_powershell(script: &str) -> Option<String> {
 
 #[cfg(target_os = "windows")]
 fn collect_windows_hygiene() -> Vec<SecurityCheck> {
+    use serde::Deserialize;
+
     let script = r#"$res = [PSCustomObject]@{
     defender_rt = $null
     firewall_off = @()
@@ -355,7 +191,7 @@ $res | ConvertTo-Json -Compress"#;
             name: "Protection temps réel Windows Defender".into(),
             status: CheckStatus::Fail,
             detail: "La protection temps réel Defender est désactivée.".into(),
-            recommendation: "Réactivez Windows Defender (ou vérifiez qu'un autre antivirus légitime prend le relais).".into(),
+            recommendation: "Réactivez Windows Defender.".into(),
         },
         None => SecurityCheck {
             id: "win.defender".into(),
@@ -381,7 +217,7 @@ $res | ConvertTo-Json -Compress"#;
             name: "Pare-feu Windows (Domaine, Privé, Public)".into(),
             status: CheckStatus::Fail,
             detail: format!("Profil(s) désactivé(s) : {}.", off_profiles.join(", ")),
-            recommendation: "Réactivez le pare-feu sur tous les profils réseau, surtout en Wi-Fi public.".into(),
+            recommendation: "Réactivez le pare-feu sur tous les profils réseau.".into(),
         }
     });
 
@@ -390,14 +226,14 @@ $res | ConvertTo-Json -Compress"#;
             id: "win.uac".into(),
             name: "Contrôle de compte utilisateur (UAC)".into(),
             status: CheckStatus::Pass,
-            detail: "Activé (demande de confirmation avant élévation).".into(),
+            detail: "Activé.".into(),
             recommendation: "Aucune action requise.".into(),
         },
         Some(false) => SecurityCheck {
             id: "win.uac".into(),
             name: "Contrôle de compte utilisateur (UAC)".into(),
             status: CheckStatus::Fail,
-            detail: "L'UAC est désactivé : tout programme peut s'exécuter en administrateur silencieusement.".into(),
+            detail: "L'UAC est désactivé.".into(),
             recommendation: "Réactivez EnableLUA = 1 dans les paramètres UAC.".into(),
         },
         None => SecurityCheck {
@@ -422,9 +258,7 @@ $res | ConvertTo-Json -Compress"#;
             name: "Démarrage sécurisé (Secure Boot UEFI)".into(),
             status: CheckStatus::Warn,
             detail: "Secure Boot est désactivé dans le BIOS/UEFI.".into(),
-            recommendation:
-                "Activez Secure Boot si vous n'avez pas besoin de démarrer des noyaux non signés."
-                    .into(),
+            recommendation: "Activez Secure Boot si vous n'utilisez pas de noyau non signé.".into(),
         },
         None => SecurityCheck {
             id: "win.secure_boot".into(),
@@ -440,7 +274,7 @@ $res | ConvertTo-Json -Compress"#;
             id: "win.smbv1".into(),
             name: "Protocole obsolète SMBv1".into(),
             status: CheckStatus::Fail,
-            detail: "SMBv1 est activé (protocole vulnérable aux ransomwares type WannaCry).".into(),
+            detail: "SMBv1 est activé (protocole vulnérable).".into(),
             recommendation: "Désactivez SMBv1 dans les fonctionnalités Windows.".into(),
         }
     } else {
@@ -458,24 +292,25 @@ $res | ConvertTo-Json -Compress"#;
 
 #[cfg(target_os = "windows")]
 fn collect_windows_outdated_packages() -> Vec<OutdatedPackage> {
+    use crate::domain::security::parse_winget_upgrade_output;
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let Ok(output) = Command::new("winget")
         .args(["upgrade", "--accept-source-agreements"])
-        .creation_flags(CREATE_NO_WINDOW)
+        .creation_flags(0x0800_0000)
         .output()
     else {
         return Vec::new();
     };
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    parse_winget_upgrade_output(&stdout)
+    parse_winget_upgrade_output(&String::from_utf8_lossy(&output.stdout))
 }
 
 #[cfg(target_os = "windows")]
 fn collect_windows_drivers() -> Vec<DriverInfo> {
+    use crate::domain::security::calculate_age_months;
+    use serde::Deserialize;
+
     let script = r#"$drivers = Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue |
     Where-Object { $_.DeviceClass -in @('Display','Net','MEDIA','SCSIAdapter','Bluetooth') -and $_.DeviceName -and $_.DriverVersion } |
     Select-Object -First 25 |
@@ -520,16 +355,8 @@ if (-not $drivers) { '[]' } else { $drivers | ConvertTo-Json -Compress }"#;
         .into_iter()
         .map(|d| {
             let age_months = calculate_age_months(&d.driver_date, today);
-            let is_microsoft_generic = d.provider.eq_ignore_ascii_case("Microsoft");
-            let is_old = !is_microsoft_generic && age_months.map(|m| m >= 18).unwrap_or(false);
-            let note = if is_old {
-                Some(
-                    "Pilote de plus de 18 mois : vérifiez Windows Update ou le site constructeur."
-                        .into(),
-                )
-            } else {
-                None
-            };
+            let is_old = !d.provider.eq_ignore_ascii_case("Microsoft")
+                && age_months.map(|m| m >= 18).unwrap_or(false);
             DriverInfo {
                 device_name: d.device_name,
                 provider: d.provider,
@@ -538,7 +365,11 @@ if (-not $drivers) { '[]' } else { $drivers | ConvertTo-Json -Compress }"#;
                 driver_date: d.driver_date,
                 age_months,
                 is_old,
-                note,
+                note: if is_old {
+                    Some("Pilote de plus de 18 mois : vérifiez Windows Update ou le site constructeur.".into())
+                } else {
+                    None
+                },
             }
         })
         .collect();
@@ -581,7 +412,6 @@ if (-not $conns) { '[]' } else { $conns | ConvertTo-Json -Compress }"#;
             .map(|p| vec![p])
             .unwrap_or_default()
     };
-
     ports.sort_by(|a, b| {
         b.exposed_externally
             .cmp(&a.exposed_externally)
@@ -590,18 +420,12 @@ if (-not $conns) { '[]' } else { $conns | ConvertTo-Json -Compress }"#;
     ports
 }
 
-// ============================================================================
-// Implémentation Linux
-// ============================================================================
-
 #[cfg(target_os = "linux")]
 fn collect_linux_hygiene() -> Vec<SecurityCheck> {
     use std::fs;
     use std::process::Command;
 
     let mut checks = Vec::new();
-
-    // 1. Pare-feu (ufw ou firewalld)
     let ufw_active = Command::new("ufw")
         .arg("status")
         .output()
@@ -628,13 +452,11 @@ fn collect_linux_hygiene() -> Vec<SecurityCheck> {
             id: "linux.firewall".into(),
             name: "Pare-feu local (UFW / firewalld)".into(),
             status: CheckStatus::Warn,
-            detail: "Aucun pare-feu actif détecté (ou droits root nécessaires pour ufw status)."
-                .into(),
-            recommendation: "Activez UFW (`sudo ufw enable`) sur un ordinateur portable.".into(),
+            detail: "Aucun pare-feu actif détecté (ou droits root nécessaires).".into(),
+            recommendation: "Activez UFW (`sudo ufw enable`).".into(),
         }
     });
 
-    // 2. Configuration SSH si présente
     if let Ok(sshd) = fs::read_to_string("/etc/ssh/sshd_config") {
         let root_yes = sshd.lines().any(|l| {
             let t = l.trim();
@@ -645,17 +467,15 @@ fn collect_linux_hygiene() -> Vec<SecurityCheck> {
                 id: "linux.ssh_root".into(),
                 name: "Accès SSH root direct".into(),
                 status: CheckStatus::Fail,
-                detail: "`PermitRootLogin yes` est actif dans /etc/ssh/sshd_config.".into(),
-                recommendation:
-                    "Passez `PermitRootLogin no` et privilégiez l'authentification par clé SSH."
-                        .into(),
+                detail: "`PermitRootLogin yes` est actif.".into(),
+                recommendation: "Passez `PermitRootLogin no` dans /etc/ssh/sshd_config.".into(),
             }
         } else {
             SecurityCheck {
                 id: "linux.ssh_root".into(),
                 name: "Accès SSH root direct".into(),
                 status: CheckStatus::Pass,
-                detail: "La connexion root par mot de passe n'est pas autorisée.".into(),
+                detail: "La connexion root directe n'est pas autorisée.".into(),
                 recommendation: "Aucune action requise.".into(),
             }
         });
@@ -668,59 +488,55 @@ fn collect_linux_hygiene() -> Vec<SecurityCheck> {
 fn collect_linux_outdated_packages() -> Vec<OutdatedPackage> {
     use std::process::Command;
 
-    // Essaie apt (Debian/Ubuntu)
-    if let Ok(output) = Command::new("apt").args(["list", "--upgradable"]).output() {
-        if output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let mut pkgs = Vec::new();
-            for line in stdout.lines().skip(1) {
-                let parts: Vec<&str> = line.split_whitespace().collect();
-                if parts.len() >= 2 {
-                    let name = parts[0].split('/').next().unwrap_or(parts[0]).to_string();
-                    let available = parts[1].to_string();
-                    let installed = line
-                        .split("from: ")
-                        .nth(1)
-                        .and_then(|s| s.strip_suffix(']'))
-                        .unwrap_or("installé")
-                        .to_string();
-                    pkgs.push(OutdatedPackage {
-                        name: name.clone(),
-                        package_id: name,
-                        installed_version: installed,
-                        available_version: available,
-                        source: "apt".into(),
-                    });
-                }
-            }
-            return pkgs;
+    let Ok(output) = Command::new("apt").args(["list", "--upgradable"]).output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut pkgs = Vec::new();
+    for line in stdout.lines().skip(1) {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 2 {
+            let name = parts[0].split('/').next().unwrap_or(parts[0]).to_string();
+            let installed = line
+                .split("from: ")
+                .nth(1)
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or("installé")
+                .to_string();
+            pkgs.push(OutdatedPackage {
+                name: name.clone(),
+                package_id: name,
+                installed_version: installed,
+                available_version: parts[1].to_string(),
+                source: "apt".into(),
+            });
         }
     }
-
-    Vec::new()
+    pkgs
 }
 
 #[cfg(target_os = "linux")]
 fn collect_linux_drivers_and_firmware() -> Vec<DriverInfo> {
     use std::process::Command;
 
-    let mut list = Vec::new();
-    if let Ok(out) = Command::new("uname").arg("-r").output() {
-        let kernel = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        list.push(DriverInfo {
-            device_name: "Noyau Linux (Kernel)".into(),
-            provider: "Linux".into(),
-            device_class: "Kernel".into(),
-            version: kernel,
-            driver_date: "".into(),
-            age_months: None,
-            is_old: false,
-            note: Some(
-                "Vérifiez les mises à jour firmware UEFI/SSD via `fwupdmgr get-updates`.".into(),
-            ),
-        });
-    }
-    list
+    let Ok(out) = Command::new("uname").arg("-r").output() else {
+        return Vec::new();
+    };
+    vec![DriverInfo {
+        device_name: "Noyau Linux (Kernel)".into(),
+        provider: "Linux".into(),
+        device_class: "Kernel".into(),
+        version: String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        driver_date: "".into(),
+        age_months: None,
+        is_old: false,
+        note: Some(
+            "Vérifiez les mises à jour firmware UEFI/SSD via `fwupdmgr get-updates`.".into(),
+        ),
+    }]
 }
 
 #[cfg(target_os = "linux")]
@@ -735,76 +551,18 @@ fn collect_linux_listening_ports() -> Vec<ListeningPort> {
     for line in stdout.lines().skip(1) {
         let cols: Vec<&str> = line.split_whitespace().collect();
         if cols.len() >= 5 {
-            let proto = cols[0].to_uppercase();
-            let local = cols[4];
-            if let Some((addr, port_str)) = local.rsplit_once(':') {
+            if let Some((addr, port_str)) = cols[4].rsplit_once(':') {
                 if let Ok(port) = port_str.parse::<u16>() {
-                    let exposed = addr == "0.0.0.0" || addr == "*" || addr == "[::]";
                     ports.push(ListeningPort {
-                        protocol: proto,
+                        protocol: cols[0].to_uppercase(),
                         address: addr.to_string(),
                         port,
                         process_name: "service".into(),
-                        exposed_externally: exposed,
+                        exposed_externally: addr == "0.0.0.0" || addr == "*" || addr == "[::]",
                     });
                 }
             }
         }
     }
     ports
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn computes_bounded_security_score() {
-        let checks = vec![
-            SecurityCheck {
-                id: "a".into(),
-                name: "A".into(),
-                status: CheckStatus::Pass,
-                detail: "".into(),
-                recommendation: "".into(),
-            },
-            SecurityCheck {
-                id: "b".into(),
-                name: "B".into(),
-                status: CheckStatus::Fail,
-                detail: "".into(),
-                recommendation: "".into(),
-            },
-        ];
-        // 100 - 18 (1 fail) - 4 (2 outdated) - 4 (1 old driver) = 74
-        assert_eq!(compute_security_score(&checks, 2, 1, 2), 74);
-    }
-
-    #[test]
-    fn parses_winget_upgrade_table_cleanly() {
-        let sample = "\
-Name               Id                  Version   Available  Source
-------------------------------------------------------------------
-7-Zip 24.08        7zip.7zip           24.08     24.09      winget
-Git                Git.Git             2.45.0    2.47.1     winget
-2 upgrades available.
-";
-        let pkgs = parse_winget_upgrade_output(sample);
-        assert_eq!(pkgs.len(), 2);
-        assert_eq!(pkgs[0].package_id, "7zip.7zip");
-        assert_eq!(pkgs[1].available_version, "2.47.1");
-    }
-
-    #[test]
-    fn validates_package_id_against_injection() {
-        assert!(is_safe_package_id("Mozilla.Firefox"));
-        assert!(!is_safe_package_id("Mozilla.Firefox && calc.exe"));
-        assert!(!is_safe_package_id(""));
-    }
-
-    #[test]
-    fn calculates_driver_age_in_months() {
-        let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
-        assert_eq!(calculate_age_months("2025-06-15", today), Some(18));
-    }
 }

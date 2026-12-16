@@ -1,10 +1,9 @@
-use crate::models::{ActionSpec, SnapshotEntry};
-use crate::platform::{PlatformError, SystemBackend};
+use crate::domain::optimization::{ActionSpec, SnapshotEntry};
+use crate::domain::ports::{PlatformError, SystemBackendPort};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Implémentation Linux du backend SysTrim (`systemd`, `sysctl`, `journald`, caches XDG).
 pub struct LinuxBackend;
 
 impl LinuxBackend {
@@ -15,11 +14,11 @@ impl LinuxBackend {
     fn query_systemd_unit(unit: &str) -> Result<String, PlatformError> {
         let output = Self::run_cmd("systemctl", &["is-enabled", unit])?;
         let state = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if state.is_empty() {
-            Ok("missing".to_string())
+        Ok(if state.is_empty() {
+            "missing".to_string()
         } else {
-            Ok(state)
-        }
+            state
+        })
     }
 
     fn set_systemd_unit(unit: &str, desired: &str) -> Result<(), PlatformError> {
@@ -29,14 +28,13 @@ impl LinuxBackend {
             other => {
                 return Err(PlatformError::CommandFailed(format!(
                     "État systemd non pris en charge : {other}"
-                )))
+                )));
             }
         };
-
         let output = Self::run_cmd("systemctl", &[subcommand, "--now", unit])?;
         if !output.status.success() {
             return Err(PlatformError::CommandFailed(format!(
-                "systemctl {subcommand} a échoué (droits root / pkexec requis ?) : {}",
+                "systemctl {subcommand} a échoué (droits root requis ?) : {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             )));
         }
@@ -69,11 +67,7 @@ impl LinuxBackend {
                 let cache = dirs::cache_dir()
                     .unwrap_or_else(|| PathBuf::from("."))
                     .join("thumbnails");
-                if cache.exists() {
-                    Ok("present".to_string())
-                } else {
-                    Ok("clean".to_string())
-                }
+                Ok(if cache.exists() { "present" } else { "clean" }.to_string())
             }
             "journald_vacuum_200m" => Ok("ready".to_string()),
             _ => Ok("unknown".to_string()),
@@ -105,7 +99,7 @@ impl LinuxBackend {
     }
 }
 
-impl SystemBackend for LinuxBackend {
+impl SystemBackendPort for LinuxBackend {
     fn is_elevated(&self) -> bool {
         Self::run_cmd("id", &["-u"])
             .ok()

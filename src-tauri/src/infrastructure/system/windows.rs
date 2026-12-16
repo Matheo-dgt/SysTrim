@@ -1,22 +1,18 @@
-use crate::models::{ActionSpec, SnapshotEntry};
-use crate::platform::{PlatformError, SystemBackend};
+use crate::domain::optimization::{ActionSpec, SnapshotEntry};
+use crate::domain::ports::{PlatformError, SystemBackendPort};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Implémentation Windows du backend SysTrim.
-/// Note (Jalon 2) : les appels `sc.exe` / `reg.exe` peuvent être remplacés par des appels directs
-/// aux API Win32 (`windows-rs` Service Control Manager & Registry) pour encore plus de performance.
 pub struct WindowsBackend;
 
 impl WindowsBackend {
     fn run_hidden(program: &str, args: &[&str]) -> Result<std::process::Output, PlatformError> {
-        let output = Command::new(program)
+        Ok(Command::new(program)
             .args(args)
             .creation_flags(CREATE_NO_WINDOW)
-            .output()?;
-        Ok(output)
+            .output()?)
     }
 
     fn query_service_start_type(service: &str) -> Result<String, PlatformError> {
@@ -27,14 +23,17 @@ impl WindowsBackend {
         let stdout = String::from_utf8_lossy(&output.stdout);
         for line in stdout.lines() {
             let upper = line.to_uppercase();
-            if upper.contains("START_TYPE") {
-                if upper.contains("DISABLED") {
-                    return Ok("disabled".to_string());
-                } else if upper.contains("DEMAND_START") {
-                    return Ok("manual".to_string());
-                } else if upper.contains("AUTO_START") {
-                    return Ok("auto".to_string());
-                }
+            if !upper.contains("START_TYPE") {
+                continue;
+            }
+            if upper.contains("DISABLED") {
+                return Ok("disabled".to_string());
+            }
+            if upper.contains("DEMAND_START") {
+                return Ok("manual".to_string());
+            }
+            if upper.contains("AUTO_START") {
+                return Ok("auto".to_string());
             }
         }
         Ok("unknown".to_string())
@@ -48,26 +47,22 @@ impl WindowsBackend {
             other => {
                 return Err(PlatformError::CommandFailed(format!(
                     "Mode de démarrage service inconnu : {other}"
-                )))
+                )));
             }
         };
 
         let start_arg = format!("start={sc_mode}");
         let output = Self::run_hidden("sc.exe", &["config", service, &start_arg])?;
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let stdout = String::from_utf8_lossy(&output.stdout);
             return Err(PlatformError::CommandFailed(format!(
                 "sc config a échoué (droits administrateur requis ?) : {} {}",
-                stdout.trim(),
-                stderr.trim()
+                String::from_utf8_lossy(&output.stdout).trim(),
+                String::from_utf8_lossy(&output.stderr).trim()
             )));
         }
-
         if desired == "disabled" {
             let _ = Self::run_hidden("sc.exe", &["stop", service]);
         }
-
         Ok(())
     }
 
@@ -79,15 +74,16 @@ impl WindowsBackend {
         }
         let stdout = String::from_utf8_lossy(&output.stdout);
         for line in stdout.lines() {
-            if line.contains(value_name) {
-                if let Some(raw_val) = line.split_whitespace().last() {
-                    if let Some(hex) = raw_val.strip_prefix("0x") {
-                        if let Ok(num) = u32::from_str_radix(hex, 16) {
-                            return Ok(num.to_string());
-                        }
+            if !line.contains(value_name) {
+                continue;
+            }
+            if let Some(raw_val) = line.split_whitespace().last() {
+                if let Some(hex) = raw_val.strip_prefix("0x") {
+                    if let Ok(num) = u32::from_str_radix(hex, 16) {
+                        return Ok(num.to_string());
                     }
-                    return Ok(raw_val.to_string());
                 }
+                return Ok(raw_val.to_string());
             }
         }
         Ok("unset".to_string())
@@ -105,7 +101,6 @@ impl WindowsBackend {
             let _ = Self::run_hidden("reg.exe", &["delete", &full_key, "/v", value_name, "/f"]);
             return Ok(());
         }
-
         let reg_type = match value_type.to_lowercase().as_str() {
             "dword" => "REG_DWORD",
             _ => "REG_SZ",
@@ -133,11 +128,11 @@ impl WindowsBackend {
             &["-NoProfile", "-NonInteractive", "-Command", &script],
         )?;
         let result = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if result.is_empty() {
-            Ok("unknown".to_string())
+        Ok(if result.is_empty() {
+            "unknown".to_string()
         } else {
-            Ok(result)
-        }
+            result
+        })
     }
 
     fn remove_appx(package_name: &str) -> Result<(), PlatformError> {
@@ -157,7 +152,7 @@ impl WindowsBackend {
     }
 }
 
-impl SystemBackend for WindowsBackend {
+impl SystemBackendPort for WindowsBackend {
     fn is_elevated(&self) -> bool {
         Self::run_hidden("net.exe", &["session"])
             .map(|o| o.status.success())

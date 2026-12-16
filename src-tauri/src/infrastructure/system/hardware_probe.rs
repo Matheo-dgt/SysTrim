@@ -1,143 +1,12 @@
-use crate::diagnostics::{AiConfig, AiProvider};
-use crate::telemetry_history::{push_sample, TelemetrySample};
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use crate::domain::health::{
+    classify_temperature, compute_health_score, BatteryHealth, DiskHealth, GpuTelemetry,
+    HealthReport, TelemetrySample, ThermalSensor,
+};
+use crate::infrastructure::persistence::memory_telemetry_buffer::push_sample;
+use crate::infrastructure::system::current_os_family;
+use chrono::Utc;
 use sysinfo::{Components, Disks, System};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ThermalStatus {
-    Normal,
-    Warm,
-    Hot,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ThermalSensor {
-    pub label: String,
-    pub temperature_c: f32,
-    pub max_c: Option<f32>,
-    pub critical_c: Option<f32>,
-    pub status: ThermalStatus,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GpuTelemetry {
-    pub name: String,
-    pub temperature_c: Option<f32>,
-    pub utilization_percent: Option<u8>,
-    pub vram_used_mb: Option<u32>,
-    pub vram_total_mb: Option<u32>,
-    pub fan_percent: Option<u8>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DiskHealth {
-    pub name: String,
-    pub mount_point: String,
-    pub fs_type: String,
-    pub total_gb: f32,
-    pub used_gb: f32,
-    pub free_percent: u8,
-    pub smart_status: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BatteryHealth {
-    pub present: bool,
-    pub charge_percent: Option<u8>,
-    pub status: String,
-    pub wear_percent: Option<u8>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HealthReport {
-    pub generated_at: DateTime<Utc>,
-    pub os_family: String,
-    pub health_score: u8,
-    pub cpu_brand: String,
-    pub cpu_temp_c: Option<f32>,
-    pub cpu_usage_percent: f32,
-    pub ram_used_gb: f32,
-    pub ram_total_gb: f32,
-    pub uptime_hours: u64,
-    pub sensors: Vec<ThermalSensor>,
-    pub gpu: Option<GpuTelemetry>,
-    pub disks: Vec<DiskHealth>,
-    pub battery: BatteryHealth,
-    pub sensor_note: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HealthAiAdvice {
-    pub component: String,
-    pub status: String,
-    pub diagnosis: String,
-    pub actions: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HealthAiReport {
-    pub provider_used: String,
-    pub model_used: String,
-    pub summary: String,
-    pub advice: Vec<HealthAiAdvice>,
-    pub raw_response: Option<String>,
-}
-
-pub fn classify_temperature(temp_c: f32) -> ThermalStatus {
-    if temp_c >= 85.0 {
-        ThermalStatus::Hot
-    } else if temp_c >= 72.0 {
-        ThermalStatus::Warm
-    } else {
-        ThermalStatus::Normal
-    }
-}
-
-pub fn compute_health_score(
-    sensors: &[ThermalSensor],
-    disks: &[DiskHealth],
-    ram_percent: f32,
-    battery_wear: Option<u8>,
-) -> u8 {
-    let mut score: i32 = 100;
-
-    for s in sensors {
-        match s.status {
-            ThermalStatus::Hot => score -= 18,
-            ThermalStatus::Warm => score -= 6,
-            ThermalStatus::Normal => {}
-        }
-    }
-
-    for d in disks {
-        if d.free_percent < 10 {
-            score -= 15;
-        } else if d.free_percent < 18 {
-            score -= 6;
-        }
-        if !d.smart_status.eq_ignore_ascii_case("ok")
-            && !d.smart_status.eq_ignore_ascii_case("non disponible")
-        {
-            score -= 25;
-        }
-    }
-
-    if ram_percent >= 90.0 {
-        score -= 10;
-    }
-
-    if let Some(wear) = battery_wear {
-        if wear >= 35 {
-            score -= 10;
-        }
-    }
-
-    score.clamp(0, 100) as u8
-}
-
-/// Tente de lire la télémétrie NVIDIA via `nvidia-smi` (fonctionne sur Windows & Linux sans droits admin).
 fn query_nvidia_gpu() -> Option<GpuTelemetry> {
     use std::process::Command;
 
@@ -187,6 +56,7 @@ type WindowsExtraSensors = (
 
 #[cfg(target_os = "windows")]
 fn query_windows_extra_sensors() -> WindowsExtraSensors {
+    use serde::Deserialize;
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
@@ -198,7 +68,6 @@ fn query_windows_extra_sensors() -> WindowsExtraSensors {
     battery_status = 'Secteur / PC fixe'
     smart = @()
 }
-# 1. LibreHardwareMonitor / OpenHardwareMonitor (température CPU Package exacte si lancé)
 foreach ($ns in @('root/LibreHardwareMonitor', 'root/OpenHardwareMonitor')) {
     if ($null -eq $out.cpu_temp) {
         try {
@@ -212,7 +81,6 @@ foreach ($ns in @('root/LibreHardwareMonitor', 'root/OpenHardwareMonitor')) {
         } catch {}
     }
 }
-# 2. Compteur de performance thermique Windows (souvent lisible SANS droits administrateur)
 try {
     $perfZones = Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction Stop
     foreach ($z in $perfZones) {
@@ -224,7 +92,6 @@ try {
         }
     }
 } catch {}
-# 3. Fallback WMI ACPI (avec droits administrateur)
 if ($out.temps.Count -eq 0) {
     try {
         $tz = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop
@@ -344,7 +211,6 @@ fn query_linux_battery() -> BatteryHealth {
     let status = fs::read_to_string(base.join("status"))
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "Inconnu".into());
-
     let full = fs::read_to_string(base.join("energy_full"))
         .or_else(|_| fs::read_to_string(base.join("charge_full")))
         .ok()
@@ -353,7 +219,6 @@ fn query_linux_battery() -> BatteryHealth {
         .or_else(|_| fs::read_to_string(base.join("charge_full_design")))
         .ok()
         .and_then(|s| s.trim().parse::<f32>().ok());
-
     let wear_percent = match (full, design) {
         (Some(f), Some(d)) if d > 0.0 => Some(((1.0 - (f / d)).clamp(0.0, 1.0) * 100.0) as u8),
         _ => None,
@@ -379,7 +244,7 @@ pub fn collect_health_report() -> HealthReport {
         .first()
         .map(|c| c.brand().trim().to_string())
         .unwrap_or_else(|| "CPU".into());
-    let cpu_usage_percent = sys.global_cpu_usage();
+    let cpu_usage_percent = (sys.global_cpu_usage() * 10.0).round() / 10.0;
     let ram_total_gb = (sys.total_memory() as f32) / (1024.0 * 1024.0 * 1024.0);
     let ram_used_gb = (sys.used_memory() as f32) / (1024.0 * 1024.0 * 1024.0);
     let ram_percent = if ram_total_gb > 0.0 {
@@ -387,9 +252,7 @@ pub fn collect_health_report() -> HealthReport {
     } else {
         0.0
     };
-    let uptime_hours = System::uptime() / 3600;
 
-    // 1. Capteurs via sysinfo (très complet sur Linux hwmon, partiel sur Windows)
     let components = Components::new_with_refreshed_list();
     let mut sensors: Vec<ThermalSensor> = components
         .iter()
@@ -408,7 +271,6 @@ pub fn collect_health_report() -> HealthReport {
         })
         .collect();
 
-    // 2. GPU NVIDIA si présent (Windows & Linux)
     let gpu = query_nvidia_gpu();
     if let Some(ref g) = gpu {
         if let Some(temp) = g.temperature_c {
@@ -422,15 +284,12 @@ pub fn collect_health_report() -> HealthReport {
         }
     }
 
-    // 3. Compléments spécifiques OS (CPU / ACPI / Batterie / SMART)
     #[cfg(target_os = "windows")]
     let (win_cpu_temp, extra_sensors, battery, smart_list) = query_windows_extra_sensors();
     #[cfg(target_os = "windows")]
-    {
-        for extra in extra_sensors {
-            if !sensors.iter().any(|s| s.label == extra.label) {
-                sensors.push(extra);
-            }
+    for extra in extra_sensors {
+        if !sensors.iter().any(|s| s.label == extra.label) {
+            sensors.push(extra);
         }
     }
 
@@ -477,7 +336,6 @@ pub fn collect_health_report() -> HealthReport {
         .map(|(_, status)| status.clone())
         .unwrap_or_else(|| "OK".into());
 
-    // 4. Disques montés
     let sys_disks = Disks::new_with_refreshed_list();
     let disks: Vec<DiskHealth> = sys_disks
         .iter()
@@ -505,21 +363,19 @@ pub fn collect_health_report() -> HealthReport {
 
     let sensor_note = if cpu_temp_c.is_none() {
         Some(
-            "La température CPU directe n'est pas exposée par le BIOS Windows sans pilote matériel. Lancez SysTrim en administrateur ou utilisez LibreHardwareMonitor en arrière-plan pour obtenir la température CPU Package exacte."
+            "La température CPU directe n'est pas exposée par le BIOS Windows sans pilote matériel. Lancez SysTrim en administrateur ou utilisez LibreHardwareMonitor en arrière-plan."
                 .into(),
         )
     } else {
         None
     };
 
-    let os_family = crate::platform::current_os_family().to_string();
     let health_score = compute_health_score(&sensors, &disks, ram_percent, battery.wear_percent);
 
-    // Enregistre également ce point dans l'historique temps réel
     push_sample(TelemetrySample {
         timestamp: Utc::now(),
         cpu_temp_c,
-        cpu_usage_percent: (cpu_usage_percent * 10.0).round() / 10.0,
+        cpu_usage_percent,
         gpu_temp_c: gpu.as_ref().and_then(|g| g.temperature_c),
         gpu_usage_percent: gpu.as_ref().and_then(|g| g.utilization_percent),
         ram_used_percent: (ram_percent * 10.0).round() / 10.0,
@@ -527,14 +383,14 @@ pub fn collect_health_report() -> HealthReport {
 
     HealthReport {
         generated_at: Utc::now(),
-        os_family,
+        os_family: current_os_family().to_string(),
         health_score,
         cpu_brand,
         cpu_temp_c,
-        cpu_usage_percent: (cpu_usage_percent * 10.0).round() / 10.0,
+        cpu_usage_percent,
         ram_used_gb: (ram_used_gb * 10.0).round() / 10.0,
         ram_total_gb: (ram_total_gb * 10.0).round() / 10.0,
-        uptime_hours,
+        uptime_hours: System::uptime() / 3600,
         sensors,
         gpu,
         disks,
@@ -543,7 +399,6 @@ pub fn collect_health_report() -> HealthReport {
     }
 }
 
-/// Capture légère dédiée au sampler d'historique en arrière-plan (CPU, GPU, RAM toutes les 5 s).
 pub fn capture_quick_sample() -> TelemetrySample {
     let mut sys = System::new();
     sys.refresh_cpu_usage();
@@ -581,7 +436,6 @@ pub fn capture_quick_sample() -> TelemetrySample {
     }
 
     let gpu = query_nvidia_gpu();
-
     TelemetrySample {
         timestamp: Utc::now(),
         cpu_temp_c,
@@ -589,158 +443,5 @@ pub fn capture_quick_sample() -> TelemetrySample {
         gpu_temp_c: gpu.as_ref().and_then(|g| g.temperature_c),
         gpu_usage_percent: gpu.as_ref().and_then(|g| g.utilization_percent),
         ram_used_percent,
-    }
-}
-
-/// Demande à Ollama (local) ou à une API compatible OpenAI d'analyser l'état matériel du PC.
-pub async fn analyze_health_with_ai(
-    report: HealthReport,
-    config: AiConfig,
-) -> Result<HealthAiReport, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(90))
-        .build()
-        .map_err(|e| format!("Client HTTP impossible à créer : {e}"))?;
-
-    let system_prompt = r#"Tu es un technicien matériel et ingénieur système expert (PC fixes et portables Windows/Linux).
-Analyse ce bilan de santé matériel (températures, GPU, charge CPU, RAM, espace disque, batterie).
-Donne un avis concret, rassurant quand tout va bien, et précis quand un composant chauffe, manque de place ou vieillit.
-Réponds UNIQUEMENT en JSON valide suivant exactement ce format :
-{
-  "summary": "Synthèse globale de l'état matériel en 2 phrases en français",
-  "advice": [
-    {
-      "component": "CPU | GPU | Stockage | Mémoire RAM | Batterie",
-      "status": "Bon | À surveiller | Critique",
-      "diagnosis": "Explication claire de ce qu'indiquent les mesures",
-      "actions": ["Action concrète 1", "Action concrète 2"]
-    }
-  ]
-}"#;
-
-    let user_prompt = format!(
-        "Voici le bilan matériel mesuré :\n{}",
-        serde_json::to_string_pretty(&report).unwrap_or_default()
-    );
-
-    let raw_text = match config.provider {
-        AiProvider::Ollama => {
-            let url = format!("{}/api/chat", config.endpoint.trim_end_matches('/'));
-            let body = serde_json::json!({
-                "model": config.model,
-                "stream": false,
-                "format": "json",
-                "messages": [
-                    { "role": "system", "content": system_prompt },
-                    { "role": "user", "content": user_prompt }
-                ]
-            });
-
-            let resp = client
-                .post(&url)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("Impossible de joindre Ollama ({url}) : {e}"))?;
-            if !resp.status().is_success() {
-                return Err(format!("Ollama a renvoyé HTTP {}", resp.status()));
-            }
-            let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            val["message"]["content"].as_str().unwrap_or("").to_string()
-        }
-        AiProvider::OpenaiCompatible => {
-            let url = format!("{}/chat/completions", config.endpoint.trim_end_matches('/'));
-            let body = serde_json::json!({
-                "model": config.model,
-                "temperature": 0.2,
-                "response_format": { "type": "json_object" },
-                "messages": [
-                    { "role": "system", "content": system_prompt },
-                    { "role": "user", "content": user_prompt }
-                ]
-            });
-
-            let mut req = client.post(&url).json(&body);
-            if let Some(key) = &config.api_key {
-                if !key.trim().is_empty() {
-                    req = req.bearer_auth(key.trim());
-                }
-            }
-            let resp = req
-                .send()
-                .await
-                .map_err(|e| format!("Impossible de joindre l'API IA ({url}) : {e}"))?;
-            if !resp.status().is_success() {
-                return Err(format!("L'API IA a renvoyé HTTP {}", resp.status()));
-            }
-            let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            val["choices"][0]["message"]["content"]
-                .as_str()
-                .unwrap_or("")
-                .to_string()
-        }
-    };
-
-    #[derive(Deserialize)]
-    struct Parsed {
-        summary: String,
-        advice: Vec<HealthAiAdvice>,
-    }
-
-    let provider_used = match config.provider {
-        AiProvider::Ollama => "Ollama (Local)".to_string(),
-        AiProvider::OpenaiCompatible => "API compatible OpenAI".to_string(),
-    };
-
-    if let Ok(parsed) = serde_json::from_str::<Parsed>(&raw_text) {
-        Ok(HealthAiReport {
-            provider_used,
-            model_used: config.model,
-            summary: parsed.summary,
-            advice: parsed.advice,
-            raw_response: None,
-        })
-    } else {
-        Ok(HealthAiReport {
-            provider_used,
-            model_used: config.model,
-            summary: "Analyse matérielle reçue en texte libre.".into(),
-            advice: vec![],
-            raw_response: Some(raw_text),
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn classifies_temperatures_accurately() {
-        assert_eq!(classify_temperature(48.5), ThermalStatus::Normal);
-        assert_eq!(classify_temperature(76.0), ThermalStatus::Warm);
-        assert_eq!(classify_temperature(89.2), ThermalStatus::Hot);
-    }
-
-    #[test]
-    fn computes_health_score_with_thermal_and_disk_penalties() {
-        let sensors = vec![ThermalSensor {
-            label: "CPU".into(),
-            temperature_c: 88.0,
-            max_c: None,
-            critical_c: None,
-            status: ThermalStatus::Hot,
-        }];
-        let disks = vec![DiskHealth {
-            name: "SSD".into(),
-            mount_point: "C:\\".into(),
-            fs_type: "NTFS".into(),
-            total_gb: 500.0,
-            used_gb: 465.0,
-            free_percent: 7,
-            smart_status: "OK".into(),
-        }];
-        // 100 - 18 (hot) - 15 (<10% free disk) = 67
-        assert_eq!(compute_health_score(&sensors, &disks, 50.0, None), 67);
     }
 }

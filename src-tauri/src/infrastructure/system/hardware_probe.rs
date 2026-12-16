@@ -60,7 +60,9 @@ fn query_windows_extra_sensors() -> WindowsExtraSensors {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
-    let script = r#"$out = [PSCustomObject]@{
+    let script = r#"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+$out = [PSCustomObject]@{
     cpu_temp = $null
     temps = @()
     battery_present = $false

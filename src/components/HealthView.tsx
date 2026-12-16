@@ -8,13 +8,17 @@ import {
   HardDrive,
   Info,
   RefreshCw,
+  Settings,
   Sparkles,
   Thermometer,
 } from "lucide-react";
+import {
+  aiProviderDisplayName,
+  toAiConfig,
+  type AiSettings,
+} from "../lib/aiSettings";
 import { analyzeHealthAi, getHealthReport } from "../lib/tauri";
 import type {
-  AiConfig,
-  AiProvider,
   HealthAiReport,
   HealthReport,
   ThermalStatus,
@@ -23,13 +27,17 @@ import {
   TelemetryHistoryModal,
   type ComponentFocus,
 } from "./TelemetryHistoryModal";
+import { UnifiedCorrelationPanel } from "./UnifiedCorrelationPanel";
 import { Badge, type BadgeTone } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { Panel } from "./ui/Panel";
 import { ToastBanner } from "./ui/ToastBanner";
 
 interface HealthViewProps {
+  aiSettings: AiSettings;
+  onOpenSettings: () => void;
   onGoToDiskScanner: () => void;
+  onNavigateTab: (tab: string) => void;
 }
 
 const THERMAL_META: Record<
@@ -41,18 +49,18 @@ const THERMAL_META: Record<
   hot: { label: "Critique", tone: "danger", barClass: "bg-danger" },
 };
 
-export function HealthView({ onGoToDiskScanner }: HealthViewProps) {
+export function HealthView({
+  aiSettings,
+  onOpenSettings,
+  onGoToDiskScanner,
+  onNavigateTab,
+}: HealthViewProps) {
   const [report, setReport] = useState<HealthReport | null>(null);
   const [aiReport, setAiReport] = useState<HealthAiReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [historyFocus, setHistoryFocus] = useState<ComponentFocus | null>(null);
-
-  const [provider, setProvider] = useState<AiProvider>("ollama");
-  const [endpoint, setEndpoint] = useState("http://localhost:11434");
-  const [model, setModel] = useState("llama3.2");
-  const [apiKey, setApiKey] = useState("");
 
   const loadHealth = useCallback(async () => {
     setLoading(true);
@@ -71,32 +79,12 @@ export function HealthView({ onGoToDiskScanner }: HealthViewProps) {
     void loadHealth();
   }, [loadHealth]);
 
-  const handleProviderChange = (next: AiProvider) => {
-    setProvider(next);
-    if (next === "ollama") {
-      setEndpoint("http://localhost:11434");
-      setModel("llama3.2");
-    } else {
-      setEndpoint("https://api.openai.com/v1");
-      setModel("gpt-4o-mini");
-    }
-  };
-
   const handleAnalyzeAi = async () => {
     if (!report) return;
     setAnalyzing(true);
     setError(null);
     try {
-      const config: AiConfig = {
-        provider,
-        endpoint,
-        model,
-        api_key:
-          provider === "openai_compatible" && apiKey.trim()
-            ? apiKey.trim()
-            : null,
-      };
-      const res = await analyzeHealthAi(report, config);
+      const res = await analyzeHealthAi(report, toAiConfig(aiSettings));
       setAiReport(res);
     } catch (err) {
       setError(`Échec de l'analyse IA des composants : ${String(err)}`);
@@ -138,6 +126,8 @@ export function HealthView({ onGoToDiskScanner }: HealthViewProps) {
 
   return (
     <div className="space-y-6">
+      <UnifiedCorrelationPanel onNavigateTab={onNavigateTab} />
+
       <Panel className="p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -473,106 +463,31 @@ export function HealthView({ onGoToDiskScanner }: HealthViewProps) {
               </div>
             </div>
 
-            <div className="p-5">
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <div>
-                  <label
-                    htmlFor="health-ai-provider"
-                    className="block text-xs font-medium text-ink-muted"
-                  >
-                    Fournisseur
-                  </label>
-                  <select
-                    id="health-ai-provider"
-                    value={provider}
-                    onChange={(e) =>
-                      handleProviderChange(e.target.value as AiProvider)
-                    }
-                    className="mt-1.5 w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-xs text-ink"
-                  >
-                    <option value="ollama">Ollama (100 % local)</option>
-                    <option value="openai_compatible">
-                      API compatible OpenAI
-                    </option>
-                  </select>
-                </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 p-5">
+              <p className="text-xs text-ink-muted">
+                Moteur actif :{" "}
+                <span className="font-medium text-ink">
+                  {aiProviderDisplayName(aiSettings.provider)}
+                </span>{" "}
+                ·{" "}
+                <span className="font-mono text-ink">{aiSettings.model}</span>
+              </p>
 
-                <div>
-                  <label
-                    htmlFor="health-ai-endpoint"
-                    className="block text-xs font-medium text-ink-muted"
-                  >
-                    Adresse du serveur
-                  </label>
-                  <input
-                    id="health-ai-endpoint"
-                    value={endpoint}
-                    onChange={(e) => setEndpoint(e.target.value)}
-                    className="mt-1.5 w-full rounded-md border border-line-strong bg-surface px-3 py-2 font-mono text-xs text-ink"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="health-ai-model"
-                    className="block text-xs font-medium text-ink-muted"
-                  >
-                    Modèle
-                  </label>
-                  <input
-                    id="health-ai-model"
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    className="mt-1.5 w-full rounded-md border border-line-strong bg-surface px-3 py-2 font-mono text-xs text-ink"
-                  />
-                </div>
-
-                {provider === "openai_compatible" ? (
-                  <div>
-                    <label
-                      htmlFor="health-ai-key"
-                      className="block text-xs font-medium text-ink-muted"
-                    >
-                      Clé API (non enregistrée)
-                    </label>
-                    <input
-                      id="health-ai-key"
-                      type="password"
-                      placeholder="sk-..."
-                      value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
-                      className="mt-1.5 w-full rounded-md border border-line-strong bg-surface px-3 py-2 font-mono text-xs text-ink"
-                    />
-                  </div>
-                ) : (
-                  <div className="flex items-end">
-                    <Button
-                      variant="primary"
-                      size="md"
-                      className="w-full"
-                      onClick={() => void handleAnalyzeAi()}
-                      disabled={analyzing}
-                    >
-                      <Sparkles className="h-4 w-4" aria-hidden="true" />
-                      {analyzing ? "Analyse..." : "Analyser mes composants"}
-                    </Button>
-                  </div>
-                )}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="secondary" size="sm" onClick={onOpenSettings}>
+                  <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                  Paramètres IA
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void handleAnalyzeAi()}
+                  disabled={analyzing}
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  {analyzing ? "Analyse..." : "Analyser mes composants"}
+                </Button>
               </div>
-
-              {provider === "openai_compatible" && (
-                <div className="mt-4 flex justify-end">
-                  <Button
-                    variant="primary"
-                    size="md"
-                    onClick={() => void handleAnalyzeAi()}
-                    disabled={analyzing}
-                  >
-                    <Sparkles className="h-4 w-4" aria-hidden="true" />
-                    {analyzing ? "Analyse..." : "Analyser mes composants"}
-                  </Button>
-                </div>
-              )}
             </div>
 
             {aiReport && (

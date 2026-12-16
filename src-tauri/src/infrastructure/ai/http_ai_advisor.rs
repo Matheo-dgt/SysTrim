@@ -41,9 +41,14 @@ async fn request_json_completion(
             Ok(val["message"]["content"].as_str().unwrap_or("").to_string())
         }
         AiProvider::OpenaiCompatible => {
-            let url = format!("{}/chat/completions", config.endpoint.trim_end_matches('/'));
+            let trimmed = config.endpoint.trim().trim_end_matches('/');
+            let url = if trimmed.ends_with("/chat/completions") {
+                trimmed.to_string()
+            } else {
+                format!("{trimmed}/chat/completions")
+            };
             let body = serde_json::json!({
-                "model": config.model,
+                "model": config.model.trim(),
                 "temperature": 0.2,
                 "response_format": { "type": "json_object" },
                 "messages": [
@@ -62,8 +67,13 @@ async fn request_json_completion(
                 .send()
                 .await
                 .map_err(|e| format!("Impossible de joindre l'API IA ({url}) : {e}"))?;
-            if !resp.status().is_success() {
-                return Err(format!("L'API IA a renvoyé HTTP {}", resp.status()));
+            let status = resp.status();
+            if !status.is_success() {
+                let err_body = resp.text().await.unwrap_or_default();
+                let detail: String = err_body.chars().take(300).collect();
+                return Err(format!(
+                    "L'API IA a renvoyé HTTP {status} sur {url} — {detail}"
+                ));
             }
             let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
             Ok(val["choices"][0]["message"]["content"]
@@ -100,11 +110,35 @@ pub async fn analyze_diagnostics(
         "clusters": compact_clusters,
     });
 
-    let system_prompt = r#"Tu es un ingénieur système senior Windows et Linux.
-Analyse ce résumé ANONYMISÉ de logs système et d'entrées de démarrage fantômes.
-RÈGLES STRICTES : ignore le bruit normal, ne propose jamais de commande destructive aveugle.
-Réponds UNIQUEMENT en JSON valide :
-{"summary": "2 phrases en français", "findings": [{"title": "...", "severity": "critical|warning|info", "category": "...", "root_cause": "...", "evidence": "...", "recommended_steps": ["..."], "suggested_rule_id": null}]}"#;
+    let system_prompt = r#"Tu es un ingénieur système senior (SRE) spécialisé Windows et Linux.
+Ta mission : analyser ce résumé ANONYMISÉ de journaux système et d'entrées de démarrage fantômes pour produire un diagnostic professionnel, concis et directement exploitable.
+
+RÈGLES STRICTES :
+1. Ignore le bruit normal de l'OS (ex: DistributedCOM 10016, tâches planifiées bénignes, événements isolés sans impact).
+2. Regroupe les symptômes liés en 1 à 6 constats majeurs maximum, triés du plus critique au moins critique.
+3. Ne donne JAMAIS de conseils vagues ("vérifiez vos logs", "mettez à jour votre système"). Sois précis et technique.
+4. Pour CHAQUE constat, `recommended_steps` DOIT contenir 2 à 4 étapes concrètes et ordonnées pour CORRIGER le problème (commande PowerShell/CMD/bash exacte à exécuter, nom précis du service ou pilote à mettre à jour/réinstaller, chemin exact dans les Paramètres Windows ou systemd).
+5. Ne propose JAMAIS de commande destructive aveugle (pas de suppression récursive risquée, pas de formatage, pas de modification registre sans sauvegarde).
+6. Si le système semble globalement sain, dis-le clairement dans `summary` et limite les constats aux vraies pistes d'amélioration.
+
+Réponds UNIQUEMENT en JSON valide (aucun texte avant ou après) :
+{
+  "summary": "Synthèse claire en 2 à 3 phrases en français : état global du PC, problème prioritaire s'il y en a un, et action n°1 recommandée.",
+  "findings": [
+    {
+      "title": "Titre court et clair en français",
+      "severity": "critical|warning|info",
+      "category": "Pilote|Service|Stockage|Réseau|Sécurité|Démarrage|Système",
+      "root_cause": "Explication technique claire de la cause racine et de l'impact réel sur la stabilité ou les performances.",
+      "evidence": "Preuve exacte issue des logs (source, Event ID, nombre d'occurrences).",
+      "recommended_steps": [
+        "Étape 1 concrète (avec commande exacte entre backticks si applicable)",
+        "Étape 2 concrète pour corriger ou vérifier la résolution"
+      ],
+      "suggested_rule_id": null
+    }
+  ]
+}"#;
 
     let raw_text = request_json_completion(
         &config,
@@ -143,10 +177,26 @@ pub async fn analyze_health(
     report: HealthReport,
     config: AiConfig,
 ) -> Result<HealthAiReport, String> {
-    let system_prompt = r#"Tu es un technicien matériel et ingénieur système expert (Windows/Linux).
-Analyse ce bilan matériel (températures, GPU, CPU, RAM, disques, batterie).
-Réponds UNIQUEMENT en JSON valide :
-{"summary": "2 phrases en français", "advice": [{"component": "CPU|GPU|Stockage|Mémoire RAM|Batterie", "status": "Bon|À surveiller|Critique", "diagnosis": "...", "actions": ["..."]}]}"#;
+    let system_prompt = r#"Tu es un ingénieur matériel et performance système senior (Windows/Linux).
+Analyse ce bilan matériel (températures CPU/GPU/SSD, charge, RAM, état SMART des disques, batterie, uptime).
+
+RÈGLES STRICTES :
+1. Base-toi uniquement sur les chiffres mesurés dans le bilan (ne devine pas de température manquante).
+2. Évalue précisément les marges thermiques (ex: CPU/GPU < 75°C normal, 75-85°C à surveiller, > 85°C critique), la saturation RAM (> 85%), et l'espace disque libre (< 15%).
+3. Pour chaque composant analysé, propose des actions concrètes et réalistes (courbe de ventilation, dépoussiérage/pâte thermique, nettoyage de caches, vérification SMART, calibrage batterie, etc.).
+
+Réponds UNIQUEMENT en JSON valide (aucun texte avant ou après) :
+{
+  "summary": "Synthèse claire en 2 à 3 phrases en français sur la santé globale du matériel et la priorité n°1.",
+  "advice": [
+    {
+      "component": "CPU|GPU|Stockage|Mémoire RAM|Batterie",
+      "status": "Bon|À surveiller|Critique",
+      "diagnosis": "Diagnostic précis basé sur les mesures réelles.",
+      "actions": ["Action concrète 1", "Action concrète 2"]
+    }
+  ]
+}"#;
 
     let user_prompt = format!(
         "Bilan matériel :\n{}",

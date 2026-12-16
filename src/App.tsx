@@ -10,19 +10,28 @@ import {
   Laptop,
   RefreshCw,
   Search,
+  Settings,
   ShieldCheck,
   SlidersHorizontal,
   Stethoscope,
   Terminal,
   X,
+  Zap,
 } from "lucide-react";
 import { DiagnosticsView } from "./components/DiagnosticsView";
 import { DiskScannerView } from "./components/DiskScannerView";
 import { DryRunModal } from "./components/DryRunModal";
 import { HealthView } from "./components/HealthView";
+import { PerformanceView } from "./components/PerformanceView";
 import { RuleCard } from "./components/RuleCard";
 import { SecurityView } from "./components/SecurityView";
+import { SettingsView } from "./components/SettingsView";
 import { SnapshotsView } from "./components/SnapshotsView";
+import {
+  loadAiSettings,
+  saveAiSettings,
+  type AiSettings,
+} from "./lib/aiSettings";
 import { Badge } from "./components/ui/Badge";
 import { Button } from "./components/ui/Button";
 import { EmptyState } from "./components/ui/EmptyState";
@@ -49,11 +58,13 @@ import type {
 
 type ActiveTab =
   | "health"
+  | "performance"
   | "rules"
   | "disk"
   | "diagnostics"
   | "security"
-  | "snapshots";
+  | "snapshots"
+  | "settings";
 
 const CATEGORIES: { id: RuleCategory | "all"; label: string }[] = [
   { id: "all", label: "Toutes" },
@@ -75,7 +86,12 @@ const TAB_META: Record<ActiveTab, { title: string; subtitle: string }> = {
   health: {
     title: "Bilan de santé matériel",
     subtitle:
-      "Surveillez les températures de vos composants, l'état de vos disques et votre batterie, avec analyse IA à la demande.",
+      "Surveillez les températures de vos composants, croisez vos 4 modules en un clic et demandez un avis IA.",
+  },
+  performance: {
+    title: "Performance et démarrage",
+    subtitle:
+      "Mesurez ce qui ralentit l'allumage du PC (avec rollback) et traquez les processus vampires en arrière-plan.",
   },
   rules: {
     title: "Règles d'optimisation",
@@ -102,10 +118,18 @@ const TAB_META: Record<ActiveTab, { title: string; subtitle: string }> = {
     subtitle:
       "Historique complet des modifications appliquées par SysTrim, avec retour arrière en un clic.",
   },
+  settings: {
+    title: "Paramètres",
+    subtitle:
+      "Configurez une seule fois votre fournisseur IA (Ollama local, Groq, Gemini ou OpenAI) pour tous les modules.",
+  },
 };
 
 export default function App() {
   const [tab, setTab] = useState<ActiveTab>("rules");
+  const [aiSettings, setAiSettings] = useState<AiSettings>(() =>
+    loadAiSettings()
+  );
   const [sysInfo, setSysInfo] = useState<SystemInfo | null>(null);
   const [rules, setRules] = useState<RuleStatus[]>([]);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
@@ -303,6 +327,11 @@ export default function App() {
       icon: HeartPulse,
     },
     {
+      id: "performance",
+      label: "Démarrage & Vampires",
+      icon: Zap,
+    },
+    {
       id: "rules",
       label: "Règles",
       icon: SlidersHorizontal,
@@ -328,6 +357,11 @@ export default function App() {
       label: "Restauration",
       icon: History,
       count: snapshots.length,
+    },
+    {
+      id: "settings",
+      label: "Paramètres",
+      icon: Settings,
     },
   ];
 
@@ -647,8 +681,29 @@ export default function App() {
           {/* Active View */}
           <div className="mt-6">
             {tab === "health" && (
-              <HealthView onGoToDiskScanner={() => setTab("disk")} />
+              <HealthView
+                aiSettings={aiSettings}
+                onOpenSettings={() => setTab("settings")}
+                onGoToDiskScanner={() => setTab("disk")}
+                onNavigateTab={(target) => {
+                  const validTabs: ActiveTab[] = [
+                    "health",
+                    "performance",
+                    "rules",
+                    "disk",
+                    "diagnostics",
+                    "security",
+                    "snapshots",
+                    "settings",
+                  ];
+                  if (validTabs.includes(target as ActiveTab)) {
+                    setTab(target as ActiveTab);
+                  }
+                }}
+              />
             )}
+
+            {tab === "performance" && <PerformanceView />}
 
             {tab === "disk" && <DiskScannerView />}
 
@@ -760,6 +815,8 @@ export default function App() {
 
             {tab === "diagnostics" && (
               <DiagnosticsView
+                aiSettings={aiSettings}
+                onOpenSettings={() => setTab("settings")}
                 onJumpToRule={(ruleId) => {
                   setSelectedIds((prev) =>
                     prev.includes(ruleId) ? prev : [...prev, ruleId]
@@ -784,6 +841,16 @@ export default function App() {
                 busy={busy}
                 onRollback={(id) => void handleRollback(id)}
                 onGoToRules={() => setTab("rules")}
+              />
+            )}
+
+            {tab === "settings" && (
+              <SettingsView
+                settings={aiSettings}
+                onSave={(next) => {
+                  setAiSettings(next);
+                  saveAiSettings(next);
+                }}
               />
             )}
           </div>

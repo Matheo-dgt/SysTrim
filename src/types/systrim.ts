@@ -163,6 +163,17 @@ export interface OutdatedPackage {
   source: string;
 }
 
+export interface PackageDetails {
+  package_id: string;
+  name: string;
+  publisher: string | null;
+  install_date: string | null;
+  last_used: string | null;
+  last_used_source: string;
+  install_location: string | null;
+  estimated_size_mb: number | null;
+}
+
 export interface DriverInfo {
   device_name: string;
   provider: string;
@@ -172,6 +183,12 @@ export interface DriverInfo {
   age_months: number | null;
   is_old: boolean;
   note: string | null;
+}
+
+export interface DriverUpdateResult {
+  device_name: string;
+  status: "updated" | "up_to_date" | "needs_admin" | "error" | string;
+  message: string;
 }
 
 export interface ListeningPort {
@@ -304,4 +321,99 @@ export interface TelemetryHistoryResponse {
   window_minutes: number;
   sample_interval_secs: number;
   samples: TelemetrySample[];
+}
+
+export type CorrelationModule = "health" | "security" | "diagnostics" | "disk";
+
+export interface ModuleSignal {
+  module: CorrelationModule;
+  label: string;
+  value: string;
+}
+
+export interface CorrelatedIncident {
+  id: string;
+  title: string;
+  severity: Severity;
+  summary: string;
+  root_cause: string;
+  signals: ModuleSignal[];
+  recommended_actions: string[];
+  target_tab: string;
+}
+
+export interface ModuleSnapshotSummary {
+  health_score: number;
+  security_score: number;
+  critical_log_clusters: number;
+  reclaimable_mb: number;
+  old_drivers_count: number;
+  outdated_packages_count: number;
+}
+
+export interface UnifiedCorrelationReport {
+  generated_at: string;
+  unified_score: number;
+  overall_verdict: string;
+  modules_summary: ModuleSnapshotSummary;
+  incidents: CorrelatedIncident[];
+}
+
+export type BootImpact = "high" | "medium" | "low";
+export type BootAction = "disable" | "defer" | "restore";
+
+export interface BootEntry {
+  id: string;
+  name: string;
+  command: string;
+  location: string;
+  source_kind: string;
+  impact: BootImpact;
+  estimated_ms: number | null;
+  enabled: boolean;
+  deferred: boolean;
+  can_rollback: boolean;
+  description: string;
+}
+
+export interface BootProfileReport {
+  generated_at: string;
+  os_family: string;
+  total_boot_seconds: number | null;
+  firmware_seconds: number | null;
+  os_seconds: number | null;
+  measurement_source: string;
+  entries: BootEntry[];
+}
+
+export interface BootActionResult {
+  entry_id: string;
+  action: BootAction;
+  success: boolean;
+  message: string;
+}
+
+export interface VampireProcess {
+  pid: number;
+  name: string;
+  memory_mb: number;
+  cpu_percent: number;
+  impact: BootImpact;
+  reason: string;
+  is_background: boolean;
+  protected: boolean;
+}
+
+export interface VampireReport {
+  generated_at: string;
+  os_family: string;
+  total_vampire_ram_mb: number;
+  processes: VampireProcess[];
+}
+
+export interface ProcessKillResult {
+  pid: number;
+  name: string;
+  success: boolean;
+  message: string;
 }

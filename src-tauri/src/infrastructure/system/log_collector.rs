@@ -31,7 +31,9 @@ fn collect_windows_events(days: u32) -> Result<Vec<RawLogEvent>, String> {
     use std::process::Command;
 
     let script = format!(
-        r#"$start = (Get-Date).AddDays(-{days})
+        r#"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+$start = (Get-Date).AddDays(-{days})
 $events = @()
 foreach ($log in @('System', 'Application', 'Microsoft-Windows-Diagnostics-Performance/Operational')) {{
     try {{

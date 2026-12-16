@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: "Créer en brouillon (Draft Release)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write

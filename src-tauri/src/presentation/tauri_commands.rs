@@ -1,0 +1,130 @@
+use crate::application::optimization_use_cases;
+use crate::domain::diagnostics::{AiConfig, AiDiagnosisReport, DiagnosticDigest};
+use crate::domain::disk::{CleanResult, DiskScanReport};
+use crate::domain::health::{HealthAiReport, HealthReport, TelemetryHistoryResponse};
+use crate::domain::optimization::{ApplyReport, DiffItem, RuleStatus, Snapshot, SystemInfo};
+use crate::domain::security::SecurityAuditReport;
+use crate::infrastructure::ai::http_ai_advisor;
+use crate::infrastructure::persistence::json_snapshot_repository::JsonSnapshotRepository;
+use crate::infrastructure::persistence::memory_telemetry_buffer::query_history;
+use crate::infrastructure::persistence::toml_rule_catalog::TomlRuleCatalog;
+use crate::infrastructure::system::disk_walker::{clean_target_path, scan_disk_caches};
+use crate::infrastructure::system::hardware_probe::collect_health_report;
+use crate::infrastructure::system::log_collector::collect_system_diagnostics;
+use crate::infrastructure::system::security_scanner::{run_audit, upgrade_single_package};
+use crate::infrastructure::system::{current_backend, current_os_family};
+
+#[tauri::command]
+pub fn get_system_info() -> SystemInfo {
+    let backend = current_backend();
+    optimization_use_cases::get_system_overview(current_os_family(), backend.as_ref())
+}
+
+#[tauri::command]
+pub fn list_rules() -> Result<Vec<RuleStatus>, String> {
+    let backend = current_backend();
+    optimization_use_cases::list_rule_statuses(
+        current_os_family(),
+        &TomlRuleCatalog,
+        backend.as_ref(),
+    )
+}
+
+#[tauri::command]
+pub fn preview_diff(rule_ids: Vec<String>) -> Result<Vec<DiffItem>, String> {
+    let backend = current_backend();
+    optimization_use_cases::preview_rule_diff(
+        current_os_family(),
+        &rule_ids,
+        &TomlRuleCatalog,
+        backend.as_ref(),
+    )
+}
+
+#[tauri::command]
+pub fn apply_rules(rule_ids: Vec<String>, label: Option<String>) -> Result<ApplyReport, String> {
+    let backend = current_backend();
+    let repo = JsonSnapshotRepository::default_repo()?;
+    optimization_use_cases::apply_selected_rules(
+        current_os_family(),
+        &rule_ids,
+        label,
+        &TomlRuleCatalog,
+        backend.as_ref(),
+        &repo,
+    )
+}
+
+#[tauri::command]
+pub fn list_snapshots() -> Result<Vec<Snapshot>, String> {
+    let repo = JsonSnapshotRepository::default_repo()?;
+    optimization_use_cases::list_all_snapshots(&repo)
+}
+
+#[tauri::command]
+pub fn rollback_snapshot(snapshot_id: String) -> Result<ApplyReport, String> {
+    let backend = current_backend();
+    let repo = JsonSnapshotRepository::default_repo()?;
+    optimization_use_cases::rollback_to_snapshot(snapshot_id, backend.as_ref(), &repo)
+}
+
+#[tauri::command]
+pub fn scan_diagnostics(days: u32) -> Result<DiagnosticDigest, String> {
+    collect_system_diagnostics(days)
+}
+
+#[tauri::command]
+pub async fn analyze_diagnostics_ai(
+    digest: DiagnosticDigest,
+    config: AiConfig,
+) -> Result<AiDiagnosisReport, String> {
+    http_ai_advisor::analyze_diagnostics(digest, config).await
+}
+
+#[tauri::command]
+pub async fn run_security_audit() -> Result<SecurityAuditReport, String> {
+    tauri::async_runtime::spawn_blocking(run_audit)
+        .await
+        .map_err(|e| format!("Tâche d'audit interrompue : {e}"))?
+}
+
+#[tauri::command]
+pub async fn upgrade_package(package_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || upgrade_single_package(&package_id))
+        .await
+        .map_err(|e| format!("Tâche de mise à jour interrompue : {e}"))?
+}
+
+#[tauri::command]
+pub async fn scan_disk(include_dev_projects: bool) -> Result<DiskScanReport, String> {
+    tauri::async_runtime::spawn_blocking(move || scan_disk_caches(include_dev_projects))
+        .await
+        .map_err(|e| format!("Scan disque interrompu : {e}"))
+}
+
+#[tauri::command]
+pub async fn clean_disk_target(path: String) -> Result<CleanResult, String> {
+    tauri::async_runtime::spawn_blocking(move || clean_target_path(&path))
+        .await
+        .map_err(|e| format!("Nettoyage interrompu : {e}"))?
+}
+
+#[tauri::command]
+pub async fn get_health_report() -> Result<HealthReport, String> {
+    tauri::async_runtime::spawn_blocking(collect_health_report)
+        .await
+        .map_err(|e| format!("Lecture capteurs interrompue : {e}"))
+}
+
+#[tauri::command]
+pub async fn analyze_health_ai(
+    report: HealthReport,
+    config: AiConfig,
+) -> Result<HealthAiReport, String> {
+    http_ai_advisor::analyze_health(report, config).await
+}
+
+#[tauri::command]
+pub fn get_telemetry_history(minutes: u32) -> TelemetryHistoryResponse {
+    query_history(minutes)
+}

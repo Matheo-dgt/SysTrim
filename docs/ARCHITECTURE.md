@@ -1,38 +1,47 @@
-# Architecture de SysTrim
+# Architecture de SysTrim (Clean Architecture)
 
-## Vue d'ensemble
-
-SysTrim sépare strictement **trois responsabilités** afin de rester portable entre Windows et Linux, testable unitairement et auditable :
+SysTrim suit les principes de la **Clean Architecture** et du **Domain-Driven Design (DDD)** avec une séparation stricte en **4 couches concentriques** (la règle de dépendance est respectée : les couches externes dépendent des couches internes, jamais l'inverse).
 
 ```mermaid
 flowchart LR
-    UI["Frontend React + TS<br/>(Dry-Run, Filtres, Snapshots)"]
-    IPC["Tauri v2 IPC Commands<br/>(src-tauri/src/lib.rs)"]
-    CORE["Moteur déclaratif<br/>(rules_loader + snapshot)"]
-    TRAIT["Trait SystemBackend<br/>(platform/mod.rs)"]
-    WIN["Backend Windows<br/>(SCM, Registry, AppX)"]
-    LIN["Backend Linux<br/>(systemd, sysctl, journald)"]
-    TOML["Catalogue rules/*.toml"]
+    subgraph PRES["4. Presentation (Driving Adapters)"]
+        UI["Frontend React + TS"]
+        CMD["src-tauri/src/presentation/<br/>tauri_commands.rs"]
+    end
 
-    UI <--> IPC
-    IPC --> CORE
-    TOML --> CORE
-    CORE --> TRAIT
-    TRAIT -->|"#[cfg(target_os = windows)]"| WIN
-    TRAIT -->|"#[cfg(target_os = linux)]"| LIN
+    subgraph APP["2. Application (Use Cases)"]
+        UC["src-tauri/src/application/<br/>optimization_use_cases.rs"]
+    end
+
+    subgraph DOM["1. Domain (Cœur métier pur — 0 dépendance OS/HTTP)"]
+        ENT["optimization.rs · diagnostics.rs<br/>security.rs · disk.rs · health.rs"]
+        PORTS["ports.rs<br/>(SystemBackendPort, RuleCatalogPort,<br/>SnapshotRepositoryPort)"]
+    end
+
+    subgraph INFRA["3. Infrastructure (Driven Adapters)"]
+        SYS["system/ : windows.rs · linux.rs<br/>log_collector · security_scanner<br/>disk_walker · hardware_probe"]
+        PERS["persistence/ : toml_rule_catalog<br/>json_snapshot_repository<br/>memory_telemetry_buffer"]
+        AI["ai/ : http_ai_advisor.rs<br/>(Ollama local & OpenAI)"]
+    end
+
+    UI <--> CMD
+    CMD --> UC
+    UC --> DOM
+    INFRA -.->|"implémente"| PORTS
+    CMD --> INFRA
 ```
 
-## Principes clés
+## Les 4 couches du backend Rust (`src-tauri/src/`)
 
-1. **Trait `SystemBackend`** (`src-tauri/src/platform/mod.rs`) :
-   - `read_state(&self, action)` : lit l'état courant du système **sans rien modifier** (utilisé pour l'audit initial et le Dry-Run).
-   - `apply_action(&self, action)` : applique l'état souhaité de manière idempotente.
-   - `revert_entry(&self, entry)` : restaure exactement l'état capturé dans le snapshot.
-2. **Compilation conditionnelle propre** :
-   - Le binaire Windows ne compile que `platform/windows.rs`.
-   - Le binaire Linux ne compile que `platform/linux.rs`.
-3. **Snapshots atomiques** (`src-tauri/src/snapshot.rs`) :
-   - Avant d'appliquer un lot de règles, chaque état initial est sérialisé dans un fichier JSON daté dans le dossier de données locales de l'application.
-   - En cas d'échec partiel, les actions déjà appliquées restent tracées pour permettre un rollback propre.
-4. **Mode navigateur découplé** (`src/lib/tauri.ts`) :
-   - Quand le front-end tourne hors Tauri (`pnpm dev`), un adaptateur de simulation permet de travailler sur l'UI et de tester les flux Windows & Linux sans modifier son propre OS.
+1. **`domain/` (Cœur métier pur)** :
+   - Contient les entités (`Rule`, `Snapshot`, `LogCluster`, `SecurityCheck`, `DiskTarget`, `HealthReport`), les règles métier pures (`redact_pii`, `build_digest`, `compute_security_score`, `is_safe_cleanup_path`, `classify_temperature`) et les **Ports** (`SystemBackendPort`, `RuleCatalogPort`, `SnapshotRepositoryPort`).
+   - **Zéro dépendance** envers Tauri, `reqwest`, le système de fichiers ou les commandes OS. Testable unitairement en millisecondes.
+2. **`application/` (Cas d'usage)** :
+   - Orchestre le domaine et les ports sans connaître les détails techniques de Windows, Linux ou du stockage JSON (`optimization_use_cases.rs`).
+3. **`infrastructure/` (Adaptateurs techniques)** :
+   - **`system/`** : implémentations Windows (`windows.rs`) et Linux (`linux.rs`) sélectionnées par `#[cfg(target_os)]`, collecteurs de logs, scanner sécurité/pilotes, parcours disque parallèle `jwalk` et sondes thermiques.
+   - **`persistence/`** : catalogue TOML embarqué (`toml_rule_catalog.rs`), persistance atomique des snapshots (`json_snapshot_repository.rs`) et buffer circulaire mémoire (`memory_telemetry_buffer.rs`).
+   - **`ai/`** : client HTTP unifié (`http_ai_advisor.rs`) pour Ollama local et APIs compatibles OpenAI.
+4. **`presentation/` (Adaptateurs entrants)** :
+   - Contrôleurs Tauri fins (`tauri_commands.rs`) qui délèguent l'exécution aux cas d'usage et exécutent les tâches bloquantes via `spawn_blocking`.
+   - `lib.rs` joue uniquement le rôle de **Composition Root**.

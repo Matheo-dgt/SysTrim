@@ -1,26 +1,9 @@
-use chrono::{DateTime, Duration, Utc};
-use serde::{Deserialize, Serialize};
+use crate::domain::health::{TelemetryHistoryResponse, TelemetrySample};
+use chrono::{Duration, Utc};
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 
-const MAX_SAMPLES: usize = 4320; // 6 heures à 1 mesure toutes les 5 secondes (~350 Ko en RAM)
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TelemetrySample {
-    pub timestamp: DateTime<Utc>,
-    pub cpu_temp_c: Option<f32>,
-    pub cpu_usage_percent: f32,
-    pub gpu_temp_c: Option<f32>,
-    pub gpu_usage_percent: Option<u8>,
-    pub ram_used_percent: f32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TelemetryHistoryResponse {
-    pub window_minutes: u32,
-    pub sample_interval_secs: u64,
-    pub samples: Vec<TelemetrySample>,
-}
+const MAX_SAMPLES: usize = 4320; // 6 heures à 1 mesure / 5 s
 
 static HISTORY: OnceLock<Mutex<VecDeque<TelemetrySample>>> = OnceLock::new();
 
@@ -29,12 +12,13 @@ fn store() -> &'static Mutex<VecDeque<TelemetrySample>> {
 }
 
 pub fn push_sample(sample: TelemetrySample) {
-    if let Ok(mut guard) = store().lock() {
-        if guard.len() >= MAX_SAMPLES {
-            guard.pop_front();
-        }
-        guard.push_back(sample);
+    let Ok(mut guard) = store().lock() else {
+        return;
+    };
+    if guard.len() >= MAX_SAMPLES {
+        guard.pop_front();
     }
+    guard.push_back(sample);
 }
 
 pub fn query_history(window_minutes: u32) -> TelemetryHistoryResponse {
@@ -59,10 +43,9 @@ pub fn query_history(window_minutes: u32) -> TelemetryHistoryResponse {
     }
 }
 
-/// Lance un thread léger en arrière-plan qui capture CPU/GPU/RAM toutes les 5 secondes.
 pub fn start_background_sampler() {
     std::thread::spawn(|| loop {
-        let sample = crate::health::capture_quick_sample();
+        let sample = crate::infrastructure::system::hardware_probe::capture_quick_sample();
         push_sample(sample);
         std::thread::sleep(std::time::Duration::from_secs(5));
     });

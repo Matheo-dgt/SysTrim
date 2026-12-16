@@ -1,6 +1,6 @@
 use crate::domain::security::{
     compute_security_score, is_safe_package_id, CheckStatus, DriverInfo, ListeningPort,
-    OutdatedPackage, SecurityAuditReport, SecurityCheck,
+    OutdatedPackage, PackageDetails, SecurityAuditReport, SecurityCheck,
 };
 use chrono::Utc;
 
@@ -123,6 +123,233 @@ pub fn upgrade_single_package(package_id: &str) -> Result<String, String> {
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         Err("OS non supporté.".into())
+    }
+}
+
+pub fn uninstall_single_package(package_id: &str) -> Result<String, String> {
+    if !is_safe_package_id(package_id) {
+        return Err("Identifiant de paquet invalide.".into());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        let output = Command::new("winget")
+            .args([
+                "uninstall",
+                "--id",
+                package_id,
+                "--exact",
+                "--silent",
+                "--accept-source-agreements",
+            ])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|e| format!("Impossible d'exécuter winget : {e}"))?;
+
+        if output.status.success() {
+            return Ok(format!("Paquet {package_id} désinstallé via winget."));
+        }
+        Err(format!(
+            "Échec de désinstallation winget pour {package_id} : {} {}",
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        Err(format!(
+            "Sous Linux, exécutez la désinstallation via votre gestionnaire de paquets (ex. sudo apt remove {package_id})."
+        ))
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Err("OS non supporté.".into())
+    }
+}
+
+pub fn inspect_package_details(name: &str, package_id: &str) -> PackageDetails {
+    if !is_safe_package_id(package_id) {
+        return PackageDetails {
+            package_id: package_id.to_string(),
+            name: name.to_string(),
+            publisher: None,
+            install_date: None,
+            last_used: None,
+            last_used_source: "Identifiant invalide".into(),
+            install_location: None,
+            estimated_size_mb: None,
+        };
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        inspect_windows_package_details(name, package_id)
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        inspect_linux_package_details(name, package_id)
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        PackageDetails {
+            package_id: package_id.to_string(),
+            name: name.to_string(),
+            publisher: None,
+            install_date: None,
+            last_used: None,
+            last_used_source: "Non supporté sur cet OS".into(),
+            install_location: None,
+            estimated_size_mb: None,
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn inspect_windows_package_details(name: &str, package_id: &str) -> PackageDetails {
+    use serde::Deserialize;
+
+    // Nettoyage basique du nom pour recherche dans le registre Uninstall
+    let safe_search: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+        .take(40)
+        .collect();
+    let short_term = safe_search
+        .split_whitespace()
+        .next()
+        .unwrap_or(&safe_search);
+
+    let script = format!(
+        r#"$term = '{short_term}'
+$paths = @(
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)
+$match = Get-ItemProperty $paths -ErrorAction SilentlyContinue |
+    Where-Object {{ $_.DisplayName -and ($_.DisplayName -like "*$term*") }} |
+    Select-Object -First 1
+
+$lastUsed = $null
+$source = 'Non détectée (Windows Prefetch nécessite le mode administrateur)'
+$loc = if ($match -and $match.InstallLocation) {{ [string]$match.InstallLocation }} else {{ $null }}
+
+# 1. Tenter Windows Prefetch (très fiable si lancé en Admin)
+try {{
+    $pf = Get-ChildItem 'C:\Windows\Prefetch' -Filter "*$term*.pf" -ErrorAction Stop |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($pf) {{
+        $lastUsed = $pf.LastWriteTime.ToString('yyyy-MM-dd HH:mm')
+        $source = 'Windows Prefetch'
+    }}
+}} catch {{}}
+
+# 2. Fallback : dernier accès de l'exécutable dans InstallLocation
+if (-not $lastUsed -and $loc -and (Test-Path $loc)) {{
+    $exe = Get-ChildItem $loc -Filter '*.exe' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastAccessTime -Descending | Select-Object -First 1
+    if ($exe) {{
+        $lastUsed = $exe.LastAccessTime.ToString('yyyy-MM-dd HH:mm')
+        $source = 'Dernier accès fichier (.exe)'
+    }}
+}}
+
+$instDate = $null
+if ($match -and $match.InstallDate -and $match.InstallDate.Length -eq 8) {{
+    $d = $match.InstallDate
+    $instDate = "$($d.Substring(0,4))-$($d.Substring(4,2))-$($d.Substring(6,2))"
+}}
+$sizeMb = if ($match -and $match.EstimatedSize) {{ [Math]::Round([double]$match.EstimatedSize / 1024.0, 1) }} else {{ $null }}
+
+[PSCustomObject]@{{
+    publisher = if ($match) {{ $match.Publisher }} else {{ $null }}
+    install_date = $instDate
+    last_used = $lastUsed
+    last_used_source = $source
+    install_location = $loc
+    estimated_size_mb = $sizeMb
+}} | ConvertTo-Json -Compress"#
+    );
+
+    #[derive(Deserialize)]
+    struct RawDetails {
+        publisher: Option<String>,
+        install_date: Option<String>,
+        last_used: Option<String>,
+        last_used_source: Option<String>,
+        install_location: Option<String>,
+        estimated_size_mb: Option<f32>,
+    }
+
+    let parsed: Option<RawDetails> =
+        run_powershell(&script).and_then(|s| serde_json::from_str(&s).ok());
+    if let Some(d) = parsed {
+        return PackageDetails {
+            package_id: package_id.to_string(),
+            name: name.to_string(),
+            publisher: d.publisher,
+            install_date: d.install_date,
+            last_used: d.last_used,
+            last_used_source: d.last_used_source.unwrap_or_else(|| "Non détectée".into()),
+            install_location: d.install_location,
+            estimated_size_mb: d.estimated_size_mb,
+        };
+    }
+
+    PackageDetails {
+        package_id: package_id.to_string(),
+        name: name.to_string(),
+        publisher: None,
+        install_date: None,
+        last_used: None,
+        last_used_source: "Non détectée".into(),
+        install_location: None,
+        estimated_size_mb: None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn inspect_linux_package_details(name: &str, package_id: &str) -> PackageDetails {
+    use chrono::DateTime;
+    use std::fs;
+    use std::process::Command;
+
+    let bin_path = Command::new("which")
+        .arg(package_id)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+
+    let last_used = bin_path
+        .as_deref()
+        .and_then(|p| fs::metadata(p).ok())
+        .and_then(|m| m.accessed().ok())
+        .map(|st| {
+            let dt: DateTime<Utc> = st.into();
+            dt.format("%Y-%m-%d %H:%M").to_string()
+        });
+
+    PackageDetails {
+        package_id: package_id.to_string(),
+        name: name.to_string(),
+        publisher: None,
+        install_date: None,
+        last_used,
+        last_used_source: if bin_path.is_some() {
+            "Dernier accès binaire (atime)".into()
+        } else {
+            "Binaire non trouvé dans le PATH".into()
+        },
+        install_location: bin_path,
+        estimated_size_mb: None,
     }
 }
 

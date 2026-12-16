@@ -163,6 +163,17 @@ export interface OutdatedPackage {
   source: string;
 }
 
+export interface PackageDetails {
+  package_id: string;
+  name: string;
+  publisher: string | null;
+  install_date: string | null;
+  last_used: string | null;
+  last_used_source: string;
+  install_location: string | null;
+  estimated_size_mb: number | null;
+}
+
 export interface DriverInfo {
   device_name: string;
   provider: string;

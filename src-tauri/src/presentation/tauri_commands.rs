@@ -3,7 +3,7 @@ use crate::domain::diagnostics::{AiConfig, AiDiagnosisReport, DiagnosticDigest};
 use crate::domain::disk::{CleanResult, DiskScanReport};
 use crate::domain::health::{HealthAiReport, HealthReport, TelemetryHistoryResponse};
 use crate::domain::optimization::{ApplyReport, DiffItem, RuleStatus, Snapshot, SystemInfo};
-use crate::domain::security::SecurityAuditReport;
+use crate::domain::security::{PackageDetails, SecurityAuditReport};
 use crate::infrastructure::ai::http_ai_advisor;
 use crate::infrastructure::persistence::json_snapshot_repository::JsonSnapshotRepository;
 use crate::infrastructure::persistence::memory_telemetry_buffer::query_history;
@@ -11,7 +11,9 @@ use crate::infrastructure::persistence::toml_rule_catalog::TomlRuleCatalog;
 use crate::infrastructure::system::disk_walker::{clean_target_path, scan_disk_caches};
 use crate::infrastructure::system::hardware_probe::collect_health_report;
 use crate::infrastructure::system::log_collector::collect_system_diagnostics;
-use crate::infrastructure::system::security_scanner::{run_audit, upgrade_single_package};
+use crate::infrastructure::system::security_scanner::{
+    inspect_package_details, run_audit, uninstall_single_package, upgrade_single_package,
+};
 use crate::infrastructure::system::{current_backend, current_os_family};
 
 #[tauri::command]
@@ -93,6 +95,23 @@ pub async fn upgrade_package(package_id: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || upgrade_single_package(&package_id))
         .await
         .map_err(|e| format!("Tâche de mise à jour interrompue : {e}"))?
+}
+
+#[tauri::command]
+pub async fn uninstall_package(package_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || uninstall_single_package(&package_id))
+        .await
+        .map_err(|e| format!("Tâche de désinstallation interrompue : {e}"))?
+}
+
+#[tauri::command]
+pub async fn get_package_details(
+    name: String,
+    package_id: String,
+) -> Result<PackageDetails, String> {
+    tauri::async_runtime::spawn_blocking(move || inspect_package_details(&name, &package_id))
+        .await
+        .map_err(|e| format!("Inspection du logiciel interrompue : {e}"))
 }
 
 #[tauri::command]

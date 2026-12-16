@@ -10,6 +10,7 @@ import type {
   DiskScanReport,
   HealthAiReport,
   HealthReport,
+  PackageDetails,
   RuleStatus,
   SecurityAuditReport,
   Snapshot,
@@ -826,6 +827,40 @@ export async function upgradePackage(packageId: string): Promise<string> {
   }
   await new Promise((r) => setTimeout(r, 600));
   return `Simulation : ${packageId} mis à jour avec succès.`;
+}
+
+export async function uninstallPackage(packageId: string): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("uninstall_package", { packageId });
+  }
+  await new Promise((r) => setTimeout(r, 600));
+  return `Simulation : ${packageId} désinstallé avec succès.`;
+}
+
+export async function getPackageDetails(
+  name: string,
+  packageId: string
+): Promise<PackageDetails> {
+  if (isTauriRuntime()) {
+    return invoke<PackageDetails>("get_package_details", { name, packageId });
+  }
+  await new Promise((r) => setTimeout(r, 250));
+  const mockLastUsed =
+    packageId === "VideoLAN.VLC" ? "2026-04-12 20:18" : "2026-12-14 16:40";
+  return {
+    package_id: packageId,
+    name,
+    publisher: packageId.split(".")[0] ?? "Éditeur",
+    install_date: "2025-09-04",
+    last_used: mockLastUsed,
+    last_used_source:
+      mockOs === "windows" ? "Windows Prefetch (Aperçu)" : "Dernier accès binaire (atime)",
+    install_location:
+      mockOs === "windows"
+        ? `C:\\Program Files\\${name.split(" ")[0]}`
+        : `/usr/bin/${packageId}`,
+    estimated_size_mb: packageId === "VideoLAN.VLC" ? 148.5 : 86.2,
+  };
 }
 
 let mockDiskTargets: DiskScanReport["targets"] | null = null;

@@ -3,15 +3,29 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
   Cpu,
+  FolderOpen,
   Globe,
   HelpCircle,
   Package,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
 } from "lucide-react";
-import { runSecurityAudit, upgradePackage } from "../lib/tauri";
-import type { CheckStatus, SecurityAuditReport } from "../types/systrim";
+import {
+  getPackageDetails,
+  runSecurityAudit,
+  uninstallPackage,
+  upgradePackage,
+} from "../lib/tauri";
+import type {
+  CheckStatus,
+  PackageDetails,
+  SecurityAuditReport,
+} from "../types/systrim";
 import { Badge, type BadgeTone } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/EmptyState";
@@ -31,7 +45,15 @@ const CHECK_BADGE: Record<
 export function SecurityView() {
   const [report, setReport] = useState<SecurityAuditReport | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [upgradingId, setUpgradingId] = useState<string | null>(null);
+  const [busyPackageId, setBusyPackageId] = useState<string | null>(null);
+  const [expandedPkgId, setExpandedPkgId] = useState<string | null>(null);
+  const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(
+    null
+  );
+  const [detailsCache, setDetailsCache] = useState<
+    Record<string, PackageDetails>
+  >({});
+  const [loadingDetailsId, setLoadingDetailsId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{
     message: string;
     tone: "success" | "error";
@@ -54,7 +76,7 @@ export function SecurityView() {
   };
 
   const handleUpgrade = async (packageId: string) => {
-    setUpgradingId(packageId);
+    setBusyPackageId(packageId);
     setNotice(null);
     try {
       const msg = await upgradePackage(packageId);
@@ -64,7 +86,53 @@ export function SecurityView() {
     } catch (err) {
       setNotice({ tone: "error", message: String(err) });
     } finally {
-      setUpgradingId(null);
+      setBusyPackageId(null);
+    }
+  };
+
+  const handleUninstall = async (packageId: string) => {
+    setBusyPackageId(packageId);
+    setConfirmUninstallId(null);
+    setNotice(null);
+    try {
+      const msg = await uninstallPackage(packageId);
+      setNotice({ tone: "success", message: msg });
+      setExpandedPkgId(null);
+      setReport((prev) =>
+        prev
+          ? {
+              ...prev,
+              outdated_packages: prev.outdated_packages.filter(
+                (p) => p.package_id !== packageId
+              ),
+            }
+          : prev
+      );
+    } catch (err) {
+      setNotice({ tone: "error", message: String(err) });
+    } finally {
+      setBusyPackageId(null);
+    }
+  };
+
+  const handleTogglePackage = async (name: string, packageId: string) => {
+    if (expandedPkgId === packageId) {
+      setExpandedPkgId(null);
+      setConfirmUninstallId(null);
+      return;
+    }
+    setExpandedPkgId(packageId);
+    setConfirmUninstallId(null);
+    if (detailsCache[packageId]) return;
+
+    setLoadingDetailsId(packageId);
+    try {
+      const details = await getPackageDetails(name, packageId);
+      setDetailsCache((prev) => ({ ...prev, [packageId]: details }));
+    } catch {
+      // Silencieux : l'UI affiche un état neutre si indisponible
+    } finally {
+      setLoadingDetailsId(null);
     }
   };
 
@@ -242,41 +310,184 @@ export function SecurityView() {
               </Panel>
             ) : (
               <Panel className="divide-y divide-line overflow-hidden">
-                {report.outdated_packages.map((pkg) => (
-                  <div
-                    key={pkg.package_id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
-                  >
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-ink">
-                          {pkg.name}
-                        </span>
-                        <Badge tone="neutral" mono>
-                          {pkg.package_id}
-                        </Badge>
-                      </div>
-                      <p className="mt-1 font-mono text-xs text-ink-muted">
-                        {pkg.installed_version} →{" "}
-                        <span className="font-semibold text-safe">
-                          {pkg.available_version}
-                        </span>
-                      </p>
-                    </div>
+                {report.outdated_packages.map((pkg) => {
+                  const isExpanded = expandedPkgId === pkg.package_id;
+                  const details = detailsCache[pkg.package_id];
+                  const isLoadingDetails = loadingDetailsId === pkg.package_id;
+                  const isConfirmingUninstall =
+                    confirmUninstallId === pkg.package_id;
 
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={upgradingId !== null}
-                      onClick={() => void handleUpgrade(pkg.package_id)}
-                    >
-                      <ArrowUpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                      {upgradingId === pkg.package_id
-                        ? "Mise à jour..."
-                        : "Mettre à jour"}
-                    </Button>
-                  </div>
-                ))}
+                  return (
+                    <div key={pkg.package_id}>
+                      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-chassis/40">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleTogglePackage(pkg.name, pkg.package_id)
+                          }
+                          aria-expanded={isExpanded}
+                          className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                        >
+                          {isExpanded ? (
+                            <ChevronDown
+                              className="mt-0.5 h-4 w-4 shrink-0 text-cobalt"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <ChevronRight
+                              className="mt-0.5 h-4 w-4 shrink-0 text-ink-subtle"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-semibold text-ink">
+                                {pkg.name}
+                              </span>
+                              <Badge tone="neutral" mono>
+                                {pkg.package_id}
+                              </Badge>
+                            </div>
+                            <p className="mt-1 font-mono text-xs text-ink-muted">
+                              {pkg.installed_version} →{" "}
+                              <span className="font-semibold text-safe">
+                                {pkg.available_version}
+                              </span>
+                            </p>
+                          </div>
+                        </button>
+
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={busyPackageId !== null}
+                          onClick={() => void handleUpgrade(pkg.package_id)}
+                        >
+                          <ArrowUpCircle
+                            className="h-3.5 w-3.5"
+                            aria-hidden="true"
+                          />
+                          {busyPackageId === pkg.package_id
+                            ? "Traitement..."
+                            : "Mettre à jour"}
+                        </Button>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="border-t border-line bg-chassis/50 px-5 py-4 pl-11">
+                          {isLoadingDetails ? (
+                            <p className="text-xs text-ink-muted">
+                              Lecture des informations système du logiciel...
+                            </p>
+                          ) : (
+                            <div className="space-y-3">
+                              <div className="grid gap-3 text-xs sm:grid-cols-3">
+                                <div>
+                                  <span className="flex items-center gap-1 text-ink-subtle">
+                                    <Clock
+                                      className="h-3 w-3"
+                                      aria-hidden="true"
+                                    />
+                                    Dernière utilisation
+                                  </span>
+                                  <p className="mt-0.5 font-mono font-semibold text-ink">
+                                    {details?.last_used ?? "Inconnue"}
+                                  </p>
+                                  <p className="text-[11px] text-ink-subtle">
+                                    {details?.last_used_source ??
+                                      "Non suivi par l'OS"}
+                                  </p>
+                                </div>
+
+                                <div>
+                                  <span className="text-ink-subtle">
+                                    Installation & éditeur
+                                  </span>
+                                  <p className="mt-0.5 font-mono text-ink">
+                                    {details?.install_date ?? "Date inconnue"}
+                                  </p>
+                                  <p className="text-[11px] text-ink-subtle">
+                                    {details?.publisher ?? "Éditeur non renseigné"}
+                                  </p>
+                                </div>
+
+                                <div>
+                                  <span className="text-ink-subtle">
+                                    Taille estimée
+                                  </span>
+                                  <p className="mt-0.5 font-mono font-semibold text-ink tabular-nums">
+                                    {details?.estimated_size_mb !== null &&
+                                    details?.estimated_size_mb !== undefined
+                                      ? `${details.estimated_size_mb} Mo`
+                                      : "Non renseignée"}
+                                  </p>
+                                </div>
+                              </div>
+
+                              {details?.install_location && (
+                                <p className="flex items-center gap-1.5 truncate font-mono text-[11px] text-ink-subtle">
+                                  <FolderOpen
+                                    className="h-3 w-3 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  {details.install_location}
+                                </p>
+                              )}
+
+                              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
+                                {isConfirmingUninstall ? (
+                                  <>
+                                    <span className="text-xs font-medium text-danger">
+                                      Désinstaller {pkg.name} ?
+                                    </span>
+                                    <Button
+                                      variant="secondary"
+                                      size="sm"
+                                      onClick={() =>
+                                        setConfirmUninstallId(null)
+                                      }
+                                    >
+                                      Annuler
+                                    </Button>
+                                    <Button
+                                      variant="danger"
+                                      size="sm"
+                                      disabled={busyPackageId !== null}
+                                      onClick={() =>
+                                        void handleUninstall(pkg.package_id)
+                                      }
+                                    >
+                                      <Trash2
+                                        className="h-3.5 w-3.5"
+                                        aria-hidden="true"
+                                      />
+                                      Confirmer la désinstallation
+                                    </Button>
+                                  </>
+                                ) : (
+                                  <Button
+                                    variant="danger"
+                                    size="sm"
+                                    disabled={busyPackageId !== null}
+                                    onClick={() =>
+                                      setConfirmUninstallId(pkg.package_id)
+                                    }
+                                  >
+                                    <Trash2
+                                      className="h-3.5 w-3.5"
+                                      aria-hidden="true"
+                                    />
+                                    Désinstaller
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </Panel>
             )}
           </section>

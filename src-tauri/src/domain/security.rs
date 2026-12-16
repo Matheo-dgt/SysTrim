@@ -29,6 +29,18 @@ pub struct OutdatedPackage {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageDetails {
+    pub package_id: String,
+    pub name: String,
+    pub publisher: Option<String>,
+    pub install_date: Option<String>,
+    pub last_used: Option<String>,
+    pub last_used_source: String,
+    pub install_location: Option<String>,
+    pub estimated_size_mb: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DriverInfo {
     pub device_name: String,
     pub provider: String,

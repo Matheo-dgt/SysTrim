@@ -53,6 +53,13 @@ pub struct DriverInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DriverUpdateResult {
+    pub device_name: String,
+    pub status: String, // "updated" | "up_to_date" | "needs_admin" | "error"
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListeningPort {
     pub protocol: String,
     pub address: String,

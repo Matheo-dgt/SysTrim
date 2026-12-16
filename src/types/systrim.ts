@@ -185,6 +185,12 @@ export interface DriverInfo {
   note: string | null;
 }
 
+export interface DriverUpdateResult {
+  device_name: string;
+  status: "updated" | "up_to_date" | "needs_admin" | "error" | string;
+  message: string;
+}
+
 export interface ListeningPort {
   protocol: string;
   address: string;

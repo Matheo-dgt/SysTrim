@@ -8,6 +8,7 @@ import type {
   DiagnosticDigest,
   DiffItem,
   DiskScanReport,
+  DriverUpdateResult,
   HealthAiReport,
   HealthReport,
   PackageDetails,
@@ -842,6 +843,20 @@ export async function updateDriver(deviceName: string): Promise<string> {
     return invoke<string>("update_driver", { deviceName });
   }
   return `Aperçu : ouverture de Windows Update (Pilotes facultatifs) pour « ${deviceName} ».`;
+}
+
+export async function installDriverUpdate(
+  deviceName: string
+): Promise<DriverUpdateResult> {
+  if (isTauriRuntime()) {
+    return invoke<DriverUpdateResult>("install_driver_update", { deviceName });
+  }
+  await new Promise((r) => setTimeout(r, 1100));
+  return {
+    device_name: deviceName,
+    status: "updated",
+    message: "Aperçu : pilote officiel vérifié et mis à jour via Windows Update.",
+  };
 }
 
 export async function getPackageDetails(

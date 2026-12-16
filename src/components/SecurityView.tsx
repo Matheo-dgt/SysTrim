@@ -27,6 +27,7 @@ import type {
   PackageDetails,
   SecurityAuditReport,
 } from "../types/systrim";
+import { DriverUpdateModal } from "./DriverUpdateModal";
 import { Badge, type BadgeTone } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/EmptyState";
@@ -55,6 +56,7 @@ export function SecurityView() {
     Record<string, PackageDetails>
   >({});
   const [loadingDetailsId, setLoadingDetailsId] = useState<string | null>(null);
+  const [showDriverModal, setShowDriverModal] = useState(false);
   const [notice, setNotice] = useState<{
     message: string;
     tone: "success" | "error";
@@ -507,13 +509,25 @@ export function SecurityView() {
 
           {/* 3. Drivers */}
           <section aria-labelledby="drivers-heading">
-            <h3
-              id="drivers-heading"
-              className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-ink"
-            >
-              <Cpu className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
-              Pilotes matériels critiques ({report.drivers.length})
-            </h3>
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <h3
+                id="drivers-heading"
+                className="flex items-center gap-2 text-sm font-semibold text-ink"
+              >
+                <Cpu className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
+                Pilotes matériels critiques ({report.drivers.length})
+              </h3>
+              {oldDriversCount > 0 && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setShowDriverModal(true)}
+                >
+                  <ArrowUpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                  Mettre à jour tous les pilotes anciens ({oldDriversCount})
+                </Button>
+              )}
+            </div>
             <Panel className="divide-y divide-line overflow-hidden">
               {report.drivers.map((drv, idx) => (
                 <div
@@ -588,6 +602,12 @@ export function SecurityView() {
               ))}
             </Panel>
           </section>
+          {showDriverModal && (
+            <DriverUpdateModal
+              oldDrivers={report.drivers.filter((d) => d.is_old)}
+              onClose={() => setShowDriverModal(false)}
+            />
+          )}
         </>
       )}
     </div>

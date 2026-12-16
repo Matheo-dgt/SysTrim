@@ -3,7 +3,7 @@ use crate::domain::diagnostics::{AiConfig, AiDiagnosisReport, DiagnosticDigest};
 use crate::domain::disk::{CleanResult, DiskScanReport};
 use crate::domain::health::{HealthAiReport, HealthReport, TelemetryHistoryResponse};
 use crate::domain::optimization::{ApplyReport, DiffItem, RuleStatus, Snapshot, SystemInfo};
-use crate::domain::security::{PackageDetails, SecurityAuditReport};
+use crate::domain::security::{DriverUpdateResult, PackageDetails, SecurityAuditReport};
 use crate::infrastructure::ai::http_ai_advisor;
 use crate::infrastructure::persistence::json_snapshot_repository::JsonSnapshotRepository;
 use crate::infrastructure::persistence::memory_telemetry_buffer::query_history;
@@ -12,8 +12,8 @@ use crate::infrastructure::system::disk_walker::{clean_target_path, scan_disk_ca
 use crate::infrastructure::system::hardware_probe::collect_health_report;
 use crate::infrastructure::system::log_collector::collect_system_diagnostics;
 use crate::infrastructure::system::security_scanner::{
-    inspect_package_details, run_audit, trigger_driver_update, uninstall_single_package,
-    upgrade_single_package,
+    inspect_package_details, install_driver_update_for_device, run_audit, trigger_driver_update,
+    uninstall_single_package, upgrade_single_package,
 };
 use crate::infrastructure::system::{current_backend, current_os_family};
 
@@ -120,6 +120,13 @@ pub async fn update_driver(device_name: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || trigger_driver_update(&device_name))
         .await
         .map_err(|e| format!("Ouverture mise à jour pilote interrompue : {e}"))?
+}
+
+#[tauri::command]
+pub async fn install_driver_update(device_name: String) -> Result<DriverUpdateResult, String> {
+    tauri::async_runtime::spawn_blocking(move || install_driver_update_for_device(&device_name))
+        .await
+        .map_err(|e| format!("Mise à jour pilote interrompue : {e}"))
 }
 
 #[tauri::command]

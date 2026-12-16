@@ -1,6 +1,6 @@
 use crate::domain::security::{
-    compute_security_score, is_safe_package_id, CheckStatus, DriverInfo, ListeningPort,
-    OutdatedPackage, PackageDetails, SecurityAuditReport, SecurityCheck,
+    compute_security_score, is_safe_package_id, CheckStatus, DriverInfo, DriverUpdateResult,
+    ListeningPort, OutdatedPackage, PackageDetails, SecurityAuditReport, SecurityCheck,
 };
 use chrono::Utc;
 
@@ -208,6 +208,99 @@ pub fn trigger_driver_update(device_name: &str) -> Result<String, String> {
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         Err(format!("Non supporté sur cet OS ({device_name})."))
+    }
+}
+
+/// Recherche et tente d'installer un pilote officiel via l'API Windows Update (COM) pour un périphérique donné.
+pub fn install_driver_update_for_device(device_name: &str) -> DriverUpdateResult {
+    #[cfg(target_os = "windows")]
+    {
+        use serde::Deserialize;
+
+        let safe_name: String = device_name
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+            .take(50)
+            .collect();
+        let keyword = safe_name.split_whitespace().next().unwrap_or(&safe_name);
+
+        let script = format!(
+            r#"$kw = '{keyword}'
+try {{
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $searcher = $session.CreateUpdateSearcher()
+    $result = $searcher.Search("IsInstalled=0 and Type='Driver'")
+    $matching = New-Object -ComObject Microsoft.Update.UpdateColl
+    foreach ($u in $result.Updates) {{
+        if ($u.Title -like "*$kw*") {{
+            $matching.Add($u) | Out-Null
+        }}
+    }}
+    if ($matching.Count -eq 0) {{
+        [PSCustomObject]@{{ status='up_to_date'; message='Aucun pilote plus récent publié sur Windows Update pour ce périphérique.' }} | ConvertTo-Json -Compress
+        exit 0
+    }}
+    $downloader = $session.CreateUpdateDownloader()
+    $downloader.Updates = $matching
+    $dl = $downloader.Download()
+    if ($dl.ResultCode -ne 2) {{
+        [PSCustomObject]@{{ status='needs_admin'; message='Mise à jour détectée sur Windows Update : lancez SysTrim en administrateur ou ouvrez Windows Update pour installer.' }} | ConvertTo-Json -Compress
+        exit 0
+    }}
+    $installer = $session.CreateUpdateInstaller()
+    $installer.Updates = $matching
+    $inst = $installer.Install()
+    if ($inst.ResultCode -eq 2) {{
+        [PSCustomObject]@{{ status='updated'; message="Pilote officiel téléchargé et installé ($($matching.Count) paquet)." }} | ConvertTo-Json -Compress
+    }} else {{
+        [PSCustomObject]@{{ status='needs_admin'; message='Téléchargé, mais droits administrateur ou redémarrage requis pour finaliser.' }} | ConvertTo-Json -Compress
+    }}
+}} catch {{
+    [PSCustomObject]@{{ status='needs_admin'; message="Windows Update nécessite des droits administrateur pour télécharger/installer automatiquement." }} | ConvertTo-Json -Compress
+}}"#
+        );
+
+        #[derive(Deserialize)]
+        struct RawWu {
+            status: String,
+            message: String,
+        }
+
+        if let Some(parsed) =
+            run_powershell(&script).and_then(|s| serde_json::from_str::<RawWu>(&s).ok())
+        {
+            return DriverUpdateResult {
+                device_name: device_name.to_string(),
+                status: parsed.status,
+                message: parsed.message,
+            };
+        }
+
+        DriverUpdateResult {
+            device_name: device_name.to_string(),
+            status: "error".into(),
+            message: "Impossible d'interroger Windows Update.".into(),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        DriverUpdateResult {
+            device_name: device_name.to_string(),
+            status: "up_to_date".into(),
+            message:
+                "Sous Linux, utilisez `sudo fwupdmgr update` ou votre gestionnaire de paquets."
+                    .into(),
+        }
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        DriverUpdateResult {
+            device_name: device_name.to_string(),
+            status: "error".into(),
+            message: "OS non supporté.".into(),
+        }
     }
 }
 

@@ -10,6 +10,7 @@ import {
   Laptop,
   RefreshCw,
   Search,
+  Settings,
   ShieldCheck,
   SlidersHorizontal,
   Stethoscope,
@@ -22,7 +23,13 @@ import { DryRunModal } from "./components/DryRunModal";
 import { HealthView } from "./components/HealthView";
 import { RuleCard } from "./components/RuleCard";
 import { SecurityView } from "./components/SecurityView";
+import { SettingsView } from "./components/SettingsView";
 import { SnapshotsView } from "./components/SnapshotsView";
+import {
+  loadAiSettings,
+  saveAiSettings,
+  type AiSettings,
+} from "./lib/aiSettings";
 import { Badge } from "./components/ui/Badge";
 import { Button } from "./components/ui/Button";
 import { EmptyState } from "./components/ui/EmptyState";
@@ -53,7 +60,8 @@ type ActiveTab =
   | "disk"
   | "diagnostics"
   | "security"
-  | "snapshots";
+  | "snapshots"
+  | "settings";
 
 const CATEGORIES: { id: RuleCategory | "all"; label: string }[] = [
   { id: "all", label: "Toutes" },
@@ -102,10 +110,18 @@ const TAB_META: Record<ActiveTab, { title: string; subtitle: string }> = {
     subtitle:
       "Historique complet des modifications appliquées par SysTrim, avec retour arrière en un clic.",
   },
+  settings: {
+    title: "Paramètres",
+    subtitle:
+      "Configurez une seule fois votre fournisseur IA (Ollama local, Groq, Gemini ou OpenAI) pour tous les modules.",
+  },
 };
 
 export default function App() {
   const [tab, setTab] = useState<ActiveTab>("rules");
+  const [aiSettings, setAiSettings] = useState<AiSettings>(() =>
+    loadAiSettings()
+  );
   const [sysInfo, setSysInfo] = useState<SystemInfo | null>(null);
   const [rules, setRules] = useState<RuleStatus[]>([]);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
@@ -328,6 +344,11 @@ export default function App() {
       label: "Restauration",
       icon: History,
       count: snapshots.length,
+    },
+    {
+      id: "settings",
+      label: "Paramètres",
+      icon: Settings,
     },
   ];
 
@@ -647,7 +668,11 @@ export default function App() {
           {/* Active View */}
           <div className="mt-6">
             {tab === "health" && (
-              <HealthView onGoToDiskScanner={() => setTab("disk")} />
+              <HealthView
+                aiSettings={aiSettings}
+                onOpenSettings={() => setTab("settings")}
+                onGoToDiskScanner={() => setTab("disk")}
+              />
             )}
 
             {tab === "disk" && <DiskScannerView />}
@@ -760,6 +785,8 @@ export default function App() {
 
             {tab === "diagnostics" && (
               <DiagnosticsView
+                aiSettings={aiSettings}
+                onOpenSettings={() => setTab("settings")}
                 onJumpToRule={(ruleId) => {
                   setSelectedIds((prev) =>
                     prev.includes(ruleId) ? prev : [...prev, ruleId]
@@ -784,6 +811,16 @@ export default function App() {
                 busy={busy}
                 onRollback={(id) => void handleRollback(id)}
                 onGoToRules={() => setTab("rules")}
+              />
+            )}
+
+            {tab === "settings" && (
+              <SettingsView
+                settings={aiSettings}
+                onSave={(next) => {
+                  setAiSettings(next);
+                  saveAiSettings(next);
+                }}
               />
             )}
           </div>

@@ -21,7 +21,8 @@ interface DriverUpdateModalProps {
 
 type ItemState =
   | { phase: "pending" }
-  | { phase: "running" }
+  | { phase: "searching" }
+  | { phase: "downloading" }
   | { phase: "done"; result: DriverUpdateResult };
 
 export function DriverUpdateModal({
@@ -51,16 +52,29 @@ export function DriverUpdateModal({
     for (const drv of oldDrivers) {
       setStates((prev) => ({
         ...prev,
-        [drv.device_name]: { phase: "running" },
+        [drv.device_name]: { phase: "searching" },
       }));
+
+      // Passe visuellement à l'étape téléchargement si la requête Windows Update dépasse 1,5 s
+      const downloadHintTimer = window.setTimeout(() => {
+        setStates((prev) => {
+          const cur = prev[drv.device_name];
+          if (cur && cur.phase === "searching") {
+            return { ...prev, [drv.device_name]: { phase: "downloading" } };
+          }
+          return prev;
+        });
+      }, 1500);
 
       try {
         const res = await installDriverUpdate(drv.device_name);
+        window.clearTimeout(downloadHintTimer);
         setStates((prev) => ({
           ...prev,
           [drv.device_name]: { phase: "done", result: res },
         }));
       } catch (err) {
+        window.clearTimeout(downloadHintTimer);
         setStates((prev) => ({
           ...prev,
           [drv.device_name]: {
@@ -166,9 +180,14 @@ export function DriverUpdateModal({
                   <p className="mt-0.5 font-mono text-xs text-ink-subtle">
                     {drv.provider} — v{drv.version}
                   </p>
-                  {st.phase === "running" && (
+                  {st.phase === "searching" && (
+                    <p className="mt-1.5 text-xs font-medium text-ink-muted">
+                      Étape 1/2 : Recherche sur Windows Update...
+                    </p>
+                  )}
+                  {st.phase === "downloading" && (
                     <p className="mt-1.5 text-xs font-medium text-cobalt">
-                      Interrogation de Windows Update et téléchargement...
+                      Étape 2/2 : Téléchargement et installation du pilote...
                     </p>
                   )}
                   {st.phase === "done" && (
@@ -182,13 +201,22 @@ export function DriverUpdateModal({
                   {st.phase === "pending" && (
                     <Badge tone="neutral">En attente</Badge>
                   )}
-                  {st.phase === "running" && (
+                  {st.phase === "searching" && (
+                    <Badge tone="neutral">
+                      <Loader2
+                        className="h-3.5 w-3.5 animate-spin"
+                        aria-hidden="true"
+                      />
+                      Recherche...
+                    </Badge>
+                  )}
+                  {st.phase === "downloading" && (
                     <Badge tone="cobalt">
                       <Loader2
                         className="h-3.5 w-3.5 animate-spin"
                         aria-hidden="true"
                       />
-                      En cours
+                      Téléchargement...
                     </Badge>
                   )}
                   {st.phase === "done" && st.result.status === "updated" && (

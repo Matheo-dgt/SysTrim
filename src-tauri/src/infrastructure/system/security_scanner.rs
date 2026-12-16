@@ -172,6 +172,45 @@ pub fn uninstall_single_package(package_id: &str) -> Result<String, String> {
     }
 }
 
+pub fn trigger_driver_update(device_name: &str) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        // Ouvre directement la page officielle Windows Update (Mises à jour facultatives / Pilotes)
+        let status = Command::new("cmd.exe")
+            .args([
+                "/C",
+                "start",
+                "",
+                "ms-settings:windowsupdate-optionalupdates",
+            ])
+            .creation_flags(0x0800_0000)
+            .status()
+            .map_err(|e| format!("Impossible d'ouvrir Windows Update : {e}"))?;
+
+        if status.success() {
+            return Ok(format!(
+                "Windows Update (Mises à jour facultatives / Pilotes) ouvert pour « {device_name} »."
+            ));
+        }
+        Err("Impossible d'ouvrir les paramètres Windows Update.".into())
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        Ok(format!(
+            "Sous Linux, exécutez `sudo fwupdmgr refresh && sudo fwupdmgr update` (ou votre gestionnaire de paquets) pour mettre à jour « {device_name} »."
+        ))
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Err(format!("Non supporté sur cet OS ({device_name})."))
+    }
+}
+
 pub fn inspect_package_details(name: &str, package_id: &str) -> PackageDetails {
     if !is_safe_package_id(package_id) {
         return PackageDetails {
@@ -358,8 +397,11 @@ fn run_powershell(script: &str) -> Option<String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
+    let utf8_script = format!(
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; {script}"
+    );
     let output = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .args(["-NoProfile", "-NonInteractive", "-Command", &utf8_script])
         .creation_flags(0x0800_0000)
         .output()
         .ok()?;

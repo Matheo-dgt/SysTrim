@@ -12,7 +12,8 @@ use crate::infrastructure::system::disk_walker::{clean_target_path, scan_disk_ca
 use crate::infrastructure::system::hardware_probe::collect_health_report;
 use crate::infrastructure::system::log_collector::collect_system_diagnostics;
 use crate::infrastructure::system::security_scanner::{
-    inspect_package_details, run_audit, uninstall_single_package, upgrade_single_package,
+    inspect_package_details, run_audit, trigger_driver_update, uninstall_single_package,
+    upgrade_single_package,
 };
 use crate::infrastructure::system::{current_backend, current_os_family};
 
@@ -112,6 +113,13 @@ pub async fn get_package_details(
     tauri::async_runtime::spawn_blocking(move || inspect_package_details(&name, &package_id))
         .await
         .map_err(|e| format!("Inspection du logiciel interrompue : {e}"))
+}
+
+#[tauri::command]
+pub async fn update_driver(device_name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || trigger_driver_update(&device_name))
+        .await
+        .map_err(|e| format!("Ouverture mise à jour pilote interrompue : {e}"))?
 }
 
 #[tauri::command]

@@ -837,6 +837,13 @@ export async function uninstallPackage(packageId: string): Promise<string> {
   return `Simulation : ${packageId} désinstallé avec succès.`;
 }
 
+export async function updateDriver(deviceName: string): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("update_driver", { deviceName });
+  }
+  return `Aperçu : ouverture de Windows Update (Pilotes facultatifs) pour « ${deviceName} ».`;
+}
+
 export async function getPackageDetails(
   name: string,
   packageId: string

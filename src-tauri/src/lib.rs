@@ -8,7 +8,7 @@ use presentation::tauri_commands::{
     analyze_diagnostics_ai, analyze_health_ai, apply_rules, clean_disk_target, get_health_report,
     get_package_details, get_system_info, get_telemetry_history, list_rules, list_snapshots,
     preview_diff, rollback_snapshot, run_security_audit, scan_diagnostics, scan_disk,
-    uninstall_package, upgrade_package,
+    uninstall_package, update_driver, upgrade_package,
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -31,6 +31,7 @@ pub fn run() {
             upgrade_package,
             uninstall_package,
             get_package_details,
+            update_driver,
             scan_disk,
             clean_disk_target,
             get_health_report,

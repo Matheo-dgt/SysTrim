@@ -19,6 +19,7 @@ import {
   getPackageDetails,
   runSecurityAudit,
   uninstallPackage,
+  updateDriver,
   upgradePackage,
 } from "../lib/tauri";
 import type {
@@ -133,6 +134,16 @@ export function SecurityView() {
       // Silencieux : l'UI affiche un état neutre si indisponible
     } finally {
       setLoadingDetailsId(null);
+    }
+  };
+
+  const handleUpdateDriver = async (deviceName: string) => {
+    setNotice(null);
+    try {
+      const msg = await updateDriver(deviceName);
+      setNotice({ tone: "success", message: msg });
+    } catch (err) {
+      setNotice({ tone: "error", message: String(err) });
     }
   };
 
@@ -391,7 +402,8 @@ export function SecurityView() {
                                     Dernière utilisation
                                   </span>
                                   <p className="mt-0.5 font-mono font-semibold text-ink">
-                                    {details?.last_used ?? "Inconnue"}
+                                    {details?.last_used ??
+                                      "Date trop ancienne / non suivie"}
                                   </p>
                                   <p className="text-[11px] text-ink-subtle">
                                     {details?.last_used_source ??
@@ -404,7 +416,8 @@ export function SecurityView() {
                                     Installation & éditeur
                                   </span>
                                   <p className="mt-0.5 font-mono text-ink">
-                                    {details?.install_date ?? "Date inconnue"}
+                                    {details?.install_date ??
+                                      "Date trop ancienne / non renseignée"}
                                   </p>
                                   <p className="text-[11px] text-ink-subtle">
                                     {details?.publisher ?? "Éditeur non renseigné"}
@@ -524,11 +537,24 @@ export function SecurityView() {
                     )}
                   </div>
 
-                  {drv.age_months !== null && (
-                    <Badge tone={drv.is_old ? "warn" : "safe"} mono>
-                      {drv.age_months} mois
-                    </Badge>
-                  )}
+                  <div className="flex shrink-0 items-center gap-2">
+                    {drv.age_months !== null && (
+                      <Badge tone={drv.is_old ? "warn" : "safe"} mono>
+                        {drv.age_months} mois
+                      </Badge>
+                    )}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void handleUpdateDriver(drv.device_name)}
+                    >
+                      <ArrowUpCircle
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
+                      Mettre à jour
+                    </Button>
+                  </div>
                 </div>
               ))}
             </Panel>

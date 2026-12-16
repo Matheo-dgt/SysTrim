@@ -256,32 +256,70 @@ pub fn scan_disk_caches(include_dev_projects: bool) -> DiskScanReport {
 
 pub fn clean_target_path(raw_path: &str) -> Result<CleanResult, String> {
     let path = PathBuf::from(raw_path);
-    if !path.exists() {
-        return Err("Le dossier n'existe plus.".into());
-    }
     if !is_safe_cleanup_path(&path) {
         return Err("Sécurité : ce chemin n'est pas autorisé à la suppression automatique.".into());
     }
+    let meta = fs::symlink_metadata(&path)
+        .map_err(|_| "Le dossier n'existe plus ou est inaccessible.".to_string())?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err("Sécurité : les liens symboliques et fichiers isolés ne sont pas supprimés automatiquement.".into());
+    }
 
-    let (before_bytes, _) = measure_dir_parallel(&path);
-    let mut removed_entries = 0usize;
-    let mut warnings = Vec::new();
+    let canonical = fs::canonicalize(&path)
+        .map_err(|e| format!("Impossible de résoudre le chemin réel : {e}"))?;
+    if !is_safe_cleanup_path(&canonical) {
+        return Err("Sécurité : le chemin résolu sort de la liste autorisée.".into());
+    }
 
-    let dir_name = path
+    let dir_name = canonical
         .file_name()
         .and_then(|n| n.to_str())
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
 
+    // Double contrôle projet pour node_modules / target
+    if dir_name == "node_modules"
+        && !canonical
+            .parent()
+            .map(|p| p.join("package.json").exists())
+            .unwrap_or(false)
+    {
+        return Err(
+            "Sécurité : suppression de node_modules refusée sans fichier package.json adjacent."
+                .into(),
+        );
+    }
+    if dir_name == "target"
+        && !canonical
+            .parent()
+            .map(|p| p.join("Cargo.toml").exists())
+            .unwrap_or(false)
+    {
+        return Err(
+            "Sécurité : suppression de target refusée sans fichier Cargo.toml adjacent.".into(),
+        );
+    }
+
+    let (before_bytes, _) = measure_dir_parallel(&canonical);
+    let mut removed_entries = 0usize;
+    let mut warnings = Vec::new();
+
     if dir_name == "node_modules" || dir_name == "target" {
-        match fs::remove_dir_all(&path) {
+        match fs::remove_dir_all(&canonical) {
             Ok(()) => removed_entries = 1,
             Err(e) => warnings.push(format!("Certains fichiers sont verrouillés : {e}")),
         }
-    } else if let Ok(entries) = fs::read_dir(&path) {
+    } else if let Ok(entries) = fs::read_dir(&canonical) {
         for entry in entries.flatten() {
             let p = entry.path();
-            let res = if p.is_dir() {
+            // Ne jamais suivre ni supprimer récursivement un lien symbolique / jonction
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let res = if ft.is_dir() {
                 fs::remove_dir_all(&p)
             } else {
                 fs::remove_file(&p)
@@ -297,7 +335,7 @@ pub fn clean_target_path(raw_path: &str) -> Result<CleanResult, String> {
         }
     }
 
-    let (after_bytes, _) = measure_dir_parallel(&path);
+    let (after_bytes, _) = measure_dir_parallel(&canonical);
     Ok(CleanResult {
         path: raw_path.to_string(),
         freed_bytes: before_bytes.saturating_sub(after_bytes),

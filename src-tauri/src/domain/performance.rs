@@ -145,6 +145,32 @@ pub fn classify_vampire_impact(memory_mb: f32, cpu_percent: f32) -> BootImpact {
     }
 }
 
+/// Empêche de désactiver ou différer des entrées de démarrage essentielles à la sécurité ou à l'OS.
+pub fn is_protected_boot_entry(name: &str) -> bool {
+    let lower = name.trim().to_lowercase();
+    lower.contains("securityhealth")
+        || lower.contains("windowsdefender")
+        || lower.contains("windefend")
+        || lower.contains("ctfmon")
+        || lower.contains("rtkauduservice")
+        || lower.contains("realtek")
+        || lower.contains("systemd-journald")
+        || lower.contains("systemd-udevd")
+        || lower.contains("systemd-logind")
+        || lower.contains("networkmanager")
+        || lower.contains("dbus")
+        || lower.contains("polkit")
+}
+
+/// Vérifie qu'un nom d'entrée de démarrage ne contient aucun caractère de contrôle ou méta-caractère shell dangereux.
+pub fn is_safe_boot_entry_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.len() <= 160
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\0' | '`' | '$' | ';' | '|'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,5 +194,19 @@ mod tests {
         assert_eq!(classify_vampire_impact(90.0, 15.0), BootImpact::High);
         assert_eq!(classify_vampire_impact(220.0, 1.0), BootImpact::Medium);
         assert_eq!(classify_vampire_impact(95.0, 0.2), BootImpact::Low);
+    }
+
+    #[test]
+    fn protects_essential_boot_entries_and_blocks_injection_names() {
+        assert!(is_protected_boot_entry("SecurityHealth"));
+        assert!(is_protected_boot_entry("WindowsDefender"));
+        assert!(is_protected_boot_entry("NetworkManager.service"));
+        assert!(!is_protected_boot_entry("Discord"));
+        assert!(!is_protected_boot_entry("Steam"));
+
+        assert!(is_safe_boot_entry_name("Discord"));
+        assert!(is_safe_boot_entry_name("OneDrive Setup"));
+        assert!(!is_safe_boot_entry_name("Bad; calc.exe"));
+        assert!(!is_safe_boot_entry_name("Bad$(whoami)"));
     }
 }

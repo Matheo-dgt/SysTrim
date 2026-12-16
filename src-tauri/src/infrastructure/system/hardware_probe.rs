@@ -5,10 +5,17 @@ use crate::domain::health::{
 use crate::infrastructure::persistence::memory_telemetry_buffer::push_sample;
 use crate::infrastructure::system::current_os_family;
 use chrono::Utc;
+use std::sync::OnceLock;
 use sysinfo::{Components, Disks, System};
+
+static HAS_NVIDIA_SMI: OnceLock<bool> = OnceLock::new();
 
 fn query_nvidia_gpu() -> Option<GpuTelemetry> {
     use std::process::Command;
+
+    if let Some(false) = HAS_NVIDIA_SMI.get() {
+        return None;
+    }
 
     let mut cmd = Command::new("nvidia-smi");
     cmd.args([
@@ -22,7 +29,16 @@ fn query_nvidia_gpu() -> Option<GpuTelemetry> {
         cmd.creation_flags(0x0800_0000);
     }
 
-    let output = cmd.output().ok()?;
+    let output = match cmd.output() {
+        Ok(o) => {
+            let _ = HAS_NVIDIA_SMI.set(o.status.success());
+            o
+        }
+        Err(_) => {
+            let _ = HAS_NVIDIA_SMI.set(false);
+            return None;
+        }
+    };
     if !output.status.success() {
         return None;
     }
@@ -401,20 +417,21 @@ pub fn collect_health_report() -> HealthReport {
     }
 }
 
-pub fn capture_quick_sample() -> TelemetrySample {
-    let mut sys = System::new();
-    sys.refresh_cpu_usage();
-    std::thread::sleep(std::time::Duration::from_millis(150));
+/// Échantillon rapide et léger pour la boucle d'arrière-plan :
+/// réutilise les instances `System` et `Components` sans jamais lancer de PowerShell WMI toutes les 5 s.
+pub fn capture_quick_sample_reusing(
+    sys: &mut System,
+    components: &mut Components,
+) -> TelemetrySample {
     sys.refresh_cpu_usage();
     sys.refresh_memory();
+    components.refresh(false);
 
     let cpu_usage_percent = (sys.global_cpu_usage() * 10.0).round() / 10.0;
     let total_mem = sys.total_memory().max(1) as f32;
     let ram_used_percent = ((sys.used_memory() as f32 / total_mem) * 1000.0).round() / 10.0;
 
-    let components = Components::new_with_refreshed_list();
-    #[allow(unused_mut)]
-    let mut cpu_temp_c = components.iter().find_map(|c| {
+    let cpu_temp_c = components.iter().find_map(|c| {
         let l = c.label().to_lowercase();
         let t = c.temperature()?;
         if t > 5.0
@@ -430,12 +447,6 @@ pub fn capture_quick_sample() -> TelemetrySample {
             None
         }
     });
-
-    #[cfg(target_os = "windows")]
-    if cpu_temp_c.is_none() {
-        let (win_cpu, _, _, _) = query_windows_extra_sensors();
-        cpu_temp_c = win_cpu;
-    }
 
     let gpu = query_nvidia_gpu();
     TelemetrySample {

@@ -197,12 +197,31 @@ export function TelemetryHistoryModal({
   }, [minutes]);
 
   useEffect(() => {
-    void load();
+    let active = true;
+    let inFlight = false;
+
+    const tick = async () => {
+      if (inFlight || !active) return;
+      inFlight = true;
+      setLoading(true);
+      try {
+        const res = await getTelemetryHistory(minutes);
+        if (active) setHistory(res);
+      } finally {
+        inFlight = false;
+        if (active) setLoading(false);
+      }
+    };
+
+    void tick();
     const timer = window.setInterval(() => {
-      void load();
+      void tick();
     }, 5000);
-    return () => window.clearInterval(timer);
-  }, [load]);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [minutes]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

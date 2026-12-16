@@ -1,6 +1,7 @@
 pub mod disk_walker;
 pub mod hardware_probe;
 pub mod log_collector;
+pub mod performance_profiler;
 pub mod security_scanner;
 
 #[cfg(target_os = "linux")]

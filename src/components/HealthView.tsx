@@ -27,6 +27,7 @@ import {
   TelemetryHistoryModal,
   type ComponentFocus,
 } from "./TelemetryHistoryModal";
+import { UnifiedCorrelationPanel } from "./UnifiedCorrelationPanel";
 import { Badge, type BadgeTone } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { Panel } from "./ui/Panel";
@@ -36,6 +37,7 @@ interface HealthViewProps {
   aiSettings: AiSettings;
   onOpenSettings: () => void;
   onGoToDiskScanner: () => void;
+  onNavigateTab: (tab: string) => void;
 }
 
 const THERMAL_META: Record<
@@ -51,6 +53,7 @@ export function HealthView({
   aiSettings,
   onOpenSettings,
   onGoToDiskScanner,
+  onNavigateTab,
 }: HealthViewProps) {
   const [report, setReport] = useState<HealthReport | null>(null);
   const [aiReport, setAiReport] = useState<HealthAiReport | null>(null);
@@ -123,6 +126,8 @@ export function HealthView({
 
   return (
     <div className="space-y-6">
+      <UnifiedCorrelationPanel onNavigateTab={onNavigateTab} />
+
       <Panel className="p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>

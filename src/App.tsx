@@ -16,11 +16,13 @@ import {
   Stethoscope,
   Terminal,
   X,
+  Zap,
 } from "lucide-react";
 import { DiagnosticsView } from "./components/DiagnosticsView";
 import { DiskScannerView } from "./components/DiskScannerView";
 import { DryRunModal } from "./components/DryRunModal";
 import { HealthView } from "./components/HealthView";
+import { PerformanceView } from "./components/PerformanceView";
 import { RuleCard } from "./components/RuleCard";
 import { SecurityView } from "./components/SecurityView";
 import { SettingsView } from "./components/SettingsView";
@@ -56,6 +58,7 @@ import type {
 
 type ActiveTab =
   | "health"
+  | "performance"
   | "rules"
   | "disk"
   | "diagnostics"
@@ -83,7 +86,12 @@ const TAB_META: Record<ActiveTab, { title: string; subtitle: string }> = {
   health: {
     title: "Bilan de santé matériel",
     subtitle:
-      "Surveillez les températures de vos composants, l'état de vos disques et votre batterie, avec analyse IA à la demande.",
+      "Surveillez les températures de vos composants, croisez vos 4 modules en un clic et demandez un avis IA.",
+  },
+  performance: {
+    title: "Performance et démarrage",
+    subtitle:
+      "Mesurez ce qui ralentit l'allumage du PC (avec rollback) et traquez les processus vampires en arrière-plan.",
   },
   rules: {
     title: "Règles d'optimisation",
@@ -317,6 +325,11 @@ export default function App() {
       id: "health",
       label: "Bilan de santé",
       icon: HeartPulse,
+    },
+    {
+      id: "performance",
+      label: "Démarrage & Vampires",
+      icon: Zap,
     },
     {
       id: "rules",
@@ -672,8 +685,25 @@ export default function App() {
                 aiSettings={aiSettings}
                 onOpenSettings={() => setTab("settings")}
                 onGoToDiskScanner={() => setTab("disk")}
+                onNavigateTab={(target) => {
+                  const validTabs: ActiveTab[] = [
+                    "health",
+                    "performance",
+                    "rules",
+                    "disk",
+                    "diagnostics",
+                    "security",
+                    "snapshots",
+                    "settings",
+                  ];
+                  if (validTabs.includes(target as ActiveTab)) {
+                    setTab(target as ActiveTab);
+                  }
+                }}
               />
             )}
+
+            {tab === "performance" && <PerformanceView />}
 
             {tab === "disk" && <DiskScannerView />}
 

@@ -1,8 +1,12 @@
-use crate::application::optimization_use_cases;
+use crate::application::{correlation_use_cases, optimization_use_cases};
+use crate::domain::correlation::UnifiedCorrelationReport;
 use crate::domain::diagnostics::{AiConfig, AiDiagnosisReport, DiagnosticDigest};
 use crate::domain::disk::{CleanResult, DiskScanReport};
 use crate::domain::health::{HealthAiReport, HealthReport, TelemetryHistoryResponse};
 use crate::domain::optimization::{ApplyReport, DiffItem, RuleStatus, Snapshot, SystemInfo};
+use crate::domain::performance::{
+    BootAction, BootActionResult, BootProfileReport, ProcessKillResult, VampireReport,
+};
 use crate::domain::security::{DriverUpdateResult, PackageDetails, SecurityAuditReport};
 use crate::infrastructure::ai::http_ai_advisor;
 use crate::infrastructure::persistence::json_snapshot_repository::JsonSnapshotRepository;
@@ -11,6 +15,11 @@ use crate::infrastructure::persistence::toml_rule_catalog::TomlRuleCatalog;
 use crate::infrastructure::system::disk_walker::{clean_target_path, scan_disk_caches};
 use crate::infrastructure::system::hardware_probe::collect_health_report;
 use crate::infrastructure::system::log_collector::collect_system_diagnostics;
+use crate::infrastructure::system::performance_profiler::{
+    collect_boot_profile, manage_boot_entry as manage_boot_entry_impl,
+    scan_vampire_processes as scan_vampire_processes_impl,
+    terminate_vampire_process as terminate_vampire_process_impl,
+};
 use crate::infrastructure::system::security_scanner::{
     inspect_package_details, install_driver_update_for_device, run_audit, trigger_driver_update,
     uninstall_single_package, upgrade_single_package,
@@ -161,4 +170,48 @@ pub async fn analyze_health_ai(
 #[tauri::command]
 pub fn get_telemetry_history(minutes: u32) -> TelemetryHistoryResponse {
     query_history(minutes)
+}
+
+#[tauri::command]
+pub async fn run_unified_correlation() -> Result<UnifiedCorrelationReport, String> {
+    correlation_use_cases::run_unified_correlation().await
+}
+
+#[tauri::command]
+pub async fn get_boot_profile() -> Result<BootProfileReport, String> {
+    tauri::async_runtime::spawn_blocking(collect_boot_profile)
+        .await
+        .map_err(|e| format!("Analyse du démarrage interrompue : {e}"))
+}
+
+#[tauri::command]
+pub async fn manage_boot_entry(
+    entry_id: String,
+    name: String,
+    command: String,
+    location: String,
+    action: BootAction,
+) -> Result<BootActionResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        manage_boot_entry_impl(&entry_id, &name, &command, &location, action)
+    })
+    .await
+    .map_err(|e| format!("Modification démarrage interrompue : {e}"))?
+}
+
+#[tauri::command]
+pub async fn scan_vampire_processes() -> Result<VampireReport, String> {
+    tauri::async_runtime::spawn_blocking(scan_vampire_processes_impl)
+        .await
+        .map_err(|e| format!("Analyse des processus interrompue : {e}"))
+}
+
+#[tauri::command]
+pub async fn terminate_vampire_process(
+    pid: u32,
+    name: String,
+) -> Result<ProcessKillResult, String> {
+    tauri::async_runtime::spawn_blocking(move || terminate_vampire_process_impl(pid, &name))
+        .await
+        .map_err(|e| format!("Arrêt processus interrompu : {e}"))?
 }

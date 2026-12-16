@@ -4,6 +4,9 @@ import type {
   AiConfig,
   AiDiagnosisReport,
   ApplyReport,
+  BootAction,
+  BootActionResult,
+  BootProfileReport,
   CleanResult,
   DiagnosticDigest,
   DiffItem,
@@ -12,11 +15,14 @@ import type {
   HealthAiReport,
   HealthReport,
   PackageDetails,
+  ProcessKillResult,
   RuleStatus,
   SecurityAuditReport,
   Snapshot,
   SystemInfo,
   TelemetryHistoryResponse,
+  UnifiedCorrelationReport,
+  VampireReport,
 } from "../types/systrim";
 
 declare global {
@@ -1140,5 +1146,186 @@ export async function getTelemetryHistory(
     window_minutes: minutes,
     sample_interval_secs: 5,
     samples,
+  };
+}
+
+export async function runUnifiedCorrelation(): Promise<UnifiedCorrelationReport> {
+  if (isTauriRuntime()) {
+    return invoke<UnifiedCorrelationReport>("run_unified_correlation");
+  }
+  await new Promise((r) => setTimeout(r, 600));
+  return {
+    generated_at: new Date().toISOString(),
+    unified_score: 76,
+    overall_verdict:
+      "2 corrélations multi-modules détectées : la pile graphique et la maintenance logicielle méritent une action.",
+    modules_summary: {
+      health_score: 84,
+      security_score: 79,
+      critical_log_clusters: 1,
+      reclaimable_mb: 1420,
+      old_drivers_count: 2,
+      outdated_packages_count: 4,
+    },
+    incidents: [
+      {
+        id: "corr-gpu-stack",
+        title: "Instabilité ou surcharge de la pile graphique (GPU)",
+        severity: "critical",
+        summary:
+          "4 signaux convergents détectés autour de votre carte graphique.",
+        root_cause:
+          "Un pilote graphique daté combiné à des erreurs vidéo, une chauffe ou un cache de shaders corrompu provoque des micro-freezes ou chutes de FPS.",
+        signals: [
+          {
+            module: "security",
+            label: "Pilote graphique obsolète",
+            value: "NVIDIA GeForce RTX 4070 (24 mois)",
+          },
+          {
+            module: "diagnostics",
+            label: "Erreurs graphiques dans les logs",
+            value: "4 événement(s) nvlddmkm",
+          },
+          {
+            module: "health",
+            label: "Température GPU élevée",
+            value: "86 °C en charge",
+          },
+          {
+            module: "disk",
+            label: "Cache shaders volumineux",
+            value: "910 Mo accumulés",
+          },
+        ],
+        recommended_actions: [
+          "Mettre à jour le pilote graphique depuis l'onglet Sécurité & Pilotes.",
+          "Purger le cache de shaders GPU depuis le Scanner disque.",
+          "Surveiller la courbe GPU dans Bilan de santé.",
+        ],
+        target_tab: "security",
+      },
+    ],
+  };
+}
+
+export async function getBootProfile(): Promise<BootProfileReport> {
+  if (isTauriRuntime()) {
+    return invoke<BootProfileReport>("get_boot_profile");
+  }
+  await new Promise((r) => setTimeout(r, 350));
+  return {
+    generated_at: new Date().toISOString(),
+    os_family: mockOs,
+    total_boot_seconds: 24.6,
+    firmware_seconds: 6.2,
+    os_seconds: 18.4,
+    measurement_source:
+      mockOs === "windows"
+        ? "Journal Windows Diagnostics-Performance (Event ID 100 — Preview)"
+        : "systemd-analyze time & blame (Preview)",
+    entries: [
+      {
+        id: "HKCU\\Run::Discord",
+        name: "Discord",
+        command: "C:\\Users\\demo\\AppData\\Local\\Discord\\Update.exe --processStart Discord.exe",
+        location: "HKCU\\Run",
+        source_kind: "registry_run",
+        impact: "high",
+        estimated_ms: 2800,
+        enabled: true,
+        deferred: false,
+        can_rollback: false,
+        description: "Lancé automatiquement à l'ouverture de session.",
+      },
+      {
+        id: "HKCU\\Run::Steam",
+        name: "Steam",
+        command: "\"C:\\Program Files (x86)\\Steam\\steam.exe\" -silent",
+        location: "HKCU\\Run",
+        source_kind: "registry_run",
+        impact: "high",
+        estimated_ms: 2400,
+        enabled: true,
+        deferred: false,
+        can_rollback: false,
+        description: "Client jeu lancé en arrière-plan dès le démarrage.",
+      },
+    ],
+  };
+}
+
+export async function manageBootEntry(
+  entryId: string,
+  name: string,
+  command: string,
+  location: string,
+  action: BootAction
+): Promise<BootActionResult> {
+  if (isTauriRuntime()) {
+    return invoke<BootActionResult>("manage_boot_entry", {
+      entryId,
+      name,
+      command,
+      location,
+      action,
+    });
+  }
+  await new Promise((r) => setTimeout(r, 300));
+  return {
+    entry_id: entryId,
+    action,
+    success: true,
+    message: `Action « ${action} » simulée sur ${name} (mode aperçu).`,
+  };
+}
+
+export async function scanVampireProcesses(): Promise<VampireReport> {
+  if (isTauriRuntime()) {
+    return invoke<VampireReport>("scan_vampire_processes");
+  }
+  await new Promise((r) => setTimeout(r, 400));
+  return {
+    generated_at: new Date().toISOString(),
+    os_family: mockOs,
+    total_vampire_ram_mb: 785,
+    processes: [
+      {
+        pid: 14820,
+        name: "steamwebhelper.exe",
+        memory_mb: 465,
+        cpu_percent: 2.8,
+        impact: "high",
+        reason: "5 processus en arrière-plan sans fenêtre active · 465 Mo RAM",
+        is_background: true,
+        protected: false,
+      },
+      {
+        pid: 9312,
+        name: "AdobeIPCBroker.exe",
+        memory_mb: 320,
+        cpu_percent: 1.4,
+        impact: "medium",
+        reason: "Actif en arrière-plan sans fenêtre visible · 320 Mo RAM",
+        is_background: true,
+        protected: false,
+      },
+    ],
+  };
+}
+
+export async function terminateVampireProcess(
+  pid: number,
+  name: string
+): Promise<ProcessKillResult> {
+  if (isTauriRuntime()) {
+    return invoke<ProcessKillResult>("terminate_vampire_process", { pid, name });
+  }
+  await new Promise((r) => setTimeout(r, 250));
+  return {
+    pid,
+    name,
+    success: true,
+    message: `Processus « ${name} » (PID ${pid}) arrêté (mode aperçu).`,
   };
 }

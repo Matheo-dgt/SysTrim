@@ -1,4 +1,6 @@
-use crate::domain::optimization::{ActionSpec, SnapshotEntry};
+use crate::domain::optimization::{
+    is_protected_os_service, is_safe_appx_name, ActionSpec, SnapshotEntry,
+};
 use crate::domain::ports::{PlatformError, SystemBackendPort};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
@@ -40,6 +42,11 @@ impl WindowsBackend {
     }
 
     fn set_service_start_type(service: &str, desired: &str) -> Result<(), PlatformError> {
+        if desired == "disabled" && is_protected_os_service(service) {
+            return Err(PlatformError::CommandFailed(format!(
+                "Sécurité : le service essentiel Windows « {service} » ne peut pas être désactivé."
+            )));
+        }
         let sc_mode = match desired {
             "disabled" => "disabled",
             "manual" => "demand",
@@ -120,6 +127,11 @@ impl WindowsBackend {
     }
 
     fn query_appx(package_name: &str) -> Result<String, PlatformError> {
+        if !is_safe_appx_name(package_name) {
+            return Err(PlatformError::CommandFailed(
+                "Nom de paquet AppX invalide.".into(),
+            ));
+        }
         let script = format!(
             "if (Get-AppxPackage -Name '{package_name}' -ErrorAction SilentlyContinue) {{ 'installed' }} else {{ 'absent' }}"
         );
@@ -136,6 +148,11 @@ impl WindowsBackend {
     }
 
     fn remove_appx(package_name: &str) -> Result<(), PlatformError> {
+        if !is_safe_appx_name(package_name) {
+            return Err(PlatformError::CommandFailed(
+                "Nom de paquet AppX invalide.".into(),
+            ));
+        }
         let script = format!(
             "Get-AppxPackage -Name '{package_name}' | Remove-AppxPackage -ErrorAction Stop"
         );

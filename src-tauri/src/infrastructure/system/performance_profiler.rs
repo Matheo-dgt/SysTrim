@@ -1,6 +1,9 @@
+#[cfg(not(target_os = "windows"))]
+use crate::domain::optimization::is_protected_os_service;
 use crate::domain::performance::{
-    classify_vampire_impact, is_protected_system_process, BootAction, BootActionResult, BootEntry,
-    BootImpact, BootProfileReport, ProcessKillResult, VampireProcess, VampireReport,
+    classify_vampire_impact, is_protected_boot_entry, is_protected_system_process,
+    is_safe_boot_entry_name, BootAction, BootActionResult, BootEntry, BootImpact,
+    BootProfileReport, ProcessKillResult, VampireProcess, VampireReport,
 };
 use crate::infrastructure::system::current_os_family;
 use chrono::Utc;
@@ -200,7 +203,7 @@ $items | ConvertTo-Json -Compress
                 let name = item["Name"].as_str().unwrap_or("").trim().to_string();
                 let command = item["Command"].as_str().unwrap_or("").trim().to_string();
                 let location = item["Location"].as_str().unwrap_or("HKCU\\Run").to_string();
-                if name.is_empty() {
+                if name.is_empty() || is_protected_boot_entry(&name) {
                     continue;
                 }
                 let id = format!("{location}::{name}");
@@ -337,6 +340,9 @@ pub fn collect_boot_profile() -> BootProfileReport {
             let Some(unit) = parts.next() else {
                 continue;
             };
+            if is_protected_boot_entry(unit) || is_protected_os_service(unit) {
+                continue;
+            }
             let ms = if let Some(v) = dur_str.strip_suffix("ms") {
                 v.parse::<f64>().unwrap_or(0.0) as u64
             } else if let Some(v) = dur_str.strip_suffix('s') {
@@ -399,10 +405,19 @@ pub fn collect_boot_profile() -> BootProfileReport {
 pub fn manage_boot_entry(
     entry_id: &str,
     name: &str,
-    command: &str,
+    _command: &str,
     location: &str,
     action: BootAction,
 ) -> Result<BootActionResult, String> {
+    if !is_safe_boot_entry_name(name) {
+        return Err("Sécurité : nom d'entrée de démarrage invalide.".into());
+    }
+    if action != BootAction::Restore && is_protected_boot_entry(name) {
+        return Err(format!(
+            "Sécurité : l'entrée essentielle « {name} » est protégée et ne peut pas être modifiée."
+        ));
+    }
+
     let mut rollbacks = load_rollback_map();
     let reg_path = if location.starts_with("HKLM") {
         r"HKLM:\Software\Microsoft\Windows\CurrentVersion\Run"
@@ -414,20 +429,13 @@ pub fn manage_boot_entry(
 
     match action {
         BootAction::Disable => {
-            if !rollbacks.contains_key(entry_id) {
-                rollbacks.insert(
-                    entry_id.to_string(),
-                    BootRollbackRecord {
-                        id: entry_id.to_string(),
-                        name: name.to_string(),
-                        command: command.to_string(),
-                        location: location.to_string(),
-                        source_kind: "registry_run".into(),
-                        action: BootAction::Disable,
-                    },
-                );
-                save_rollback_map(&rollbacks)?;
-            }
+            // Lire la vraie valeur depuis le registre Windows (ne jamais faire confiance à la commande IPC)
+            let read_script = format!(
+                "(Get-ItemPropertyValue -Path '{reg_path}' -Name '{escaped_name}' -ErrorAction Stop)"
+            );
+            let real_command = run_powershell_utf8(&read_script)
+                .map_err(|e| format!("Entrée « {name} » introuvable dans {location} : {e}"))?;
+
             let script = format!(
                 "Remove-ItemProperty -Path '{reg_path}' -Name '{escaped_name}' -ErrorAction Stop"
             );
@@ -438,6 +446,21 @@ pub fn manage_boot_entry(
                     format!("Impossible de désactiver « {name} » : {e}")
                 }
             })?;
+
+            // Persister le rollback uniquement APRÈS succès OS (aucun rollback fantôme)
+            rollbacks.insert(
+                entry_id.to_string(),
+                BootRollbackRecord {
+                    id: entry_id.to_string(),
+                    name: name.to_string(),
+                    command: real_command,
+                    location: location.to_string(),
+                    source_kind: "registry_run".into(),
+                    action: BootAction::Disable,
+                },
+            );
+            save_rollback_map(&rollbacks)?;
+
             Ok(BootActionResult {
                 entry_id: entry_id.to_string(),
                 action,
@@ -448,28 +471,52 @@ pub fn manage_boot_entry(
             })
         }
         BootAction::Defer => {
+            let read_script = format!(
+                "(Get-ItemPropertyValue -Path '{reg_path}' -Name '{escaped_name}' -ErrorAction Stop)"
+            );
+            let real_command = run_powershell_utf8(&read_script)
+                .map_err(|e| format!("Entrée « {name} » introuvable dans {location} : {e}"))?;
+            if real_command.len() > 260 {
+                return Err(format!(
+                    "Impossible de différer « {name} » via tâche planifiée (commande > 260 caractères). Utilisez Désactiver à la place."
+                ));
+            }
+
+            // Ordre atomique sûr : créer la tâche différée D'ABORD, puis retirer la clé Run
+            let escaped_cmd = real_command.replace('\'', "''");
+            let create_task_script = format!(
+                "schtasks /Create /SC ONLOGON /DELAY 0001:30 /TN '{task_name}' /TR '{escaped_cmd}' /F | Out-Null; if ($LASTEXITCODE -ne 0) {{ throw 'Échec schtasks' }}"
+            );
+            run_powershell_utf8(&create_task_script).map_err(|e| {
+                format!("Impossible de créer la tâche différée pour « {name} » : {e}")
+            })?;
+
+            let remove_reg_script = format!(
+                "Remove-ItemProperty -Path '{reg_path}' -Name '{escaped_name}' -ErrorAction Stop"
+            );
+            if let Err(e) = run_powershell_utf8(&remove_reg_script) {
+                let _ = run_powershell_utf8(&format!(
+                    "schtasks /Delete /TN '{task_name}' /F 2>$null | Out-Null"
+                ));
+                return Err(if location.starts_with("HKLM") {
+                    format!("Droits administrateur requis pour modifier HKLM\\Run : {e}")
+                } else {
+                    format!("Impossible de retirer la clé de démarrage pour « {name} » : {e}")
+                });
+            }
+
             rollbacks.insert(
                 entry_id.to_string(),
                 BootRollbackRecord {
                     id: entry_id.to_string(),
                     name: name.to_string(),
-                    command: command.to_string(),
+                    command: real_command,
                     location: location.to_string(),
                     source_kind: "registry_run".into(),
                     action: BootAction::Defer,
                 },
             );
             save_rollback_map(&rollbacks)?;
-
-            let escaped_cmd = command.replace('\'', "''");
-            let script = format!(
-                r#"
-Remove-ItemProperty -Path '{reg_path}' -Name '{escaped_name}' -ErrorAction SilentlyContinue
-schtasks /Create /SC ONLOGON /DELAY 0001:30 /TN '{task_name}' /TR '{escaped_cmd}' /F | Out-Null
-"#
-            );
-            run_powershell_utf8(&script)
-                .map_err(|e| format!("Impossible de différer « {name} » : {e}"))?;
 
             Ok(BootActionResult {
                 entry_id: entry_id.to_string(),
@@ -520,6 +567,16 @@ pub fn manage_boot_entry(
     location: &str,
     action: BootAction,
 ) -> Result<BootActionResult, String> {
+    if !is_safe_boot_entry_name(name) {
+        return Err("Sécurité : nom de service invalide.".into());
+    }
+    if action != BootAction::Restore
+        && (is_protected_boot_entry(name) || is_protected_os_service(name))
+    {
+        return Err(format!(
+            "Sécurité : le service essentiel « {name} » est protégé et ne peut pas être désactivé."
+        ));
+    }
     let mut rollbacks = load_rollback_map();
     match action {
         BootAction::Disable | BootAction::Defer => {

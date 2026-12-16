@@ -3,21 +3,51 @@ use crate::domain::diagnostics::{
 };
 use crate::domain::health::{HealthAiAdvice, HealthAiReport, HealthReport};
 use serde::Deserialize;
+use std::sync::OnceLock;
 
-/// Appel HTTP unifié vers Ollama (local) ou toute API compatible OpenAI (évite toute duplication).
+static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn shared_http_client() -> Result<&'static reqwest::Client, String> {
+    if let Some(c) = HTTP_CLIENT.get() {
+        return Ok(c);
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(90))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("Client HTTP impossible à initialiser : {e}"))?;
+    let _ = HTTP_CLIENT.set(client);
+    HTTP_CLIENT
+        .get()
+        .ok_or_else(|| "Client HTTP indisponible.".to_string())
+}
+
+fn validate_ai_endpoint(endpoint: &str) -> Result<String, String> {
+    let trimmed = endpoint.trim().trim_end_matches('/');
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err(
+            "Adresse du serveur IA invalide : seuls les protocoles http:// et https:// sont autorisés."
+                .into(),
+        );
+    }
+    if trimmed.contains(char::is_whitespace) {
+        return Err("L'adresse du serveur IA ne doit pas contenir d'espaces.".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Appel HTTP unifié vers Ollama (local) ou toute API compatible OpenAI (pool partagé, URL validée).
 async fn request_json_completion(
     config: &AiConfig,
     system_prompt: &str,
     user_prompt: &str,
 ) -> Result<String, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(90))
-        .build()
-        .map_err(|e| format!("Client HTTP impossible à initialiser : {e}"))?;
+    let client = shared_http_client()?;
+    let base_endpoint = validate_ai_endpoint(&config.endpoint)?;
 
     match config.provider {
         AiProvider::Ollama => {
-            let url = format!("{}/api/chat", config.endpoint.trim_end_matches('/'));
+            let url = format!("{base_endpoint}/api/chat");
             let body = serde_json::json!({
                 "model": config.model,
                 "stream": false,
@@ -41,11 +71,10 @@ async fn request_json_completion(
             Ok(val["message"]["content"].as_str().unwrap_or("").to_string())
         }
         AiProvider::OpenaiCompatible => {
-            let trimmed = config.endpoint.trim().trim_end_matches('/');
-            let url = if trimmed.ends_with("/chat/completions") {
-                trimmed.to_string()
+            let url = if base_endpoint.ends_with("/chat/completions") {
+                base_endpoint
             } else {
-                format!("{trimmed}/chat/completions")
+                format!("{base_endpoint}/chat/completions")
             };
             let body = serde_json::json!({
                 "model": config.model.trim(),

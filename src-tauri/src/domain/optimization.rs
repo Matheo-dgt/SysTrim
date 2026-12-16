@@ -147,3 +147,85 @@ pub struct SystemInfo {
     pub process_count: usize,
     pub is_elevated: bool,
 }
+
+/// Liste dure des services essentiels Windows/Linux qu'il est STRICTEMENT interdit de désactiver.
+pub fn is_protected_os_service(service_name: &str) -> bool {
+    let lower = service_name.trim().to_lowercase();
+    let stem = lower.strip_suffix(".service").unwrap_or(&lower);
+    matches!(
+        stem,
+        // Services vitaux Windows (sécurité, réseau, noyau, démarrage, mises à jour)
+        "windefend"
+            | "mpssvc"
+            | "bfe"
+            | "securityhealthservice"
+            | "rpcss"
+            | "dcomlaunch"
+            | "lsm"
+            | "samss"
+            | "eventlog"
+            | "dhcp"
+            | "dnscache"
+            | "nsi"
+            | "netman"
+            | "wlansvc"
+            | "plugplay"
+            | "power"
+            | "profsvc"
+            | "wuauserv"
+            | "trustedinstaller"
+            | "cryptsvc"
+            | "audiosrv"
+            | "audioendpointbuilder"
+            // Services vitaux Linux
+            | "systemd-journald"
+            | "systemd-udevd"
+            | "systemd-logind"
+            | "systemd-resolved"
+            | "dbus"
+            | "dbus-broker"
+            | "networkmanager"
+            | "networking"
+            | "sshd"
+            | "ssh"
+            | "polkit"
+            | "gdm"
+            | "sddm"
+            | "lightdm"
+    )
+}
+
+/// Valide un identifiant de paquet AppX contre toute injection PowerShell.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn is_safe_appx_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protects_essential_windows_and_linux_services() {
+        assert!(is_protected_os_service("WinDefend"));
+        assert!(is_protected_os_service("mpssvc"));
+        assert!(is_protected_os_service("RpcSs"));
+        assert!(is_protected_os_service("NetworkManager.service"));
+        assert!(is_protected_os_service("systemd-journald"));
+
+        assert!(!is_protected_os_service("DiagTrack"));
+        assert!(!is_protected_os_service("ModemManager.service"));
+    }
+
+    #[test]
+    fn validates_appx_names_against_injection() {
+        assert!(is_safe_appx_name("Microsoft.BingNews"));
+        assert!(is_safe_appx_name("Clipchamp.Clipchamp"));
+        assert!(!is_safe_appx_name("Microsoft.BingNews'; calc.exe; '"));
+        assert!(!is_safe_appx_name(""));
+    }
+}

@@ -44,10 +44,22 @@ pub fn query_history(window_minutes: u32) -> TelemetryHistoryResponse {
 }
 
 pub fn start_background_sampler() {
-    std::thread::spawn(|| loop {
-        let sample = crate::infrastructure::system::hardware_probe::capture_quick_sample();
-        push_sample(sample);
-        std::thread::sleep(std::time::Duration::from_secs(5));
+    std::thread::spawn(|| {
+        let mut sys = sysinfo::System::new();
+        let mut components = sysinfo::Components::new_with_refreshed_list();
+        // Premier rafraîchissement CPU pour amorcer le delta sysinfo
+        sys.refresh_cpu_usage();
+        std::thread::sleep(std::time::Duration::from_millis(250));
+
+        loop {
+            let sample =
+                crate::infrastructure::system::hardware_probe::capture_quick_sample_reusing(
+                    &mut sys,
+                    &mut components,
+                );
+            push_sample(sample);
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
     });
 }
 

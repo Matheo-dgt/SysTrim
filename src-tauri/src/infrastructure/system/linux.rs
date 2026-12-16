@@ -1,4 +1,4 @@
-use crate::domain::optimization::{ActionSpec, SnapshotEntry};
+use crate::domain::optimization::{is_protected_os_service, ActionSpec, SnapshotEntry};
 use crate::domain::ports::{PlatformError, SystemBackendPort};
 use std::fs;
 use std::path::PathBuf;
@@ -22,6 +22,11 @@ impl LinuxBackend {
     }
 
     fn set_systemd_unit(unit: &str, desired: &str) -> Result<(), PlatformError> {
+        if desired == "disabled" && is_protected_os_service(unit) {
+            return Err(PlatformError::CommandFailed(format!(
+                "Sécurité : le service essentiel Linux « {unit} » ne peut pas être désactivé."
+            )));
+        }
         let subcommand = match desired {
             "disabled" => "disable",
             "enabled" => "enable",

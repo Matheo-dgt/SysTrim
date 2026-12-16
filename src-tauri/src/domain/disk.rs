@@ -40,16 +40,52 @@ pub struct CleanResult {
 }
 
 /// Garde-fou métier : empêche toute suppression en dehors des caches connus ou `node_modules`/`target`.
+/// Bloque explicitement les séquences de traversée (`..`), les racines OS et les répertoires système.
 pub fn is_safe_cleanup_path(path: &Path) -> bool {
-    let normalized = path.to_string_lossy().to_lowercase();
-    if normalized.len() < 8 {
+    let raw = path.to_string_lossy();
+    if raw.contains('\0') {
         return false;
     }
 
-    let trimmed = normalized.trim_end_matches(['\\', '/']);
+    let normalized = raw.to_lowercase();
+    let canonical_like = normalized.strip_prefix(r"\\?\").unwrap_or(&normalized);
+    if canonical_like.len() < 8 {
+        return false;
+    }
+
+    // Refuse toute traversée de répertoire (`..`) quel que soit le séparateur
+    if canonical_like.split(['\\', '/']).any(|seg| seg == "..") {
+        return false;
+    }
+
+    let trimmed = canonical_like.trim_end_matches(['\\', '/']);
+
+    // Interdiction absolue de toucher aux arborescences système critiques
+    let forbidden_prefixes = [
+        "c:\\windows",
+        "c:\\program files",
+        "c:\\programdata",
+        "/etc",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/boot",
+        "/sys",
+        "/proc",
+        "/dev",
+    ];
+    if forbidden_prefixes.iter().any(|p| {
+        trimmed == *p
+            || trimmed.starts_with(&format!("{p}\\"))
+            || trimmed.starts_with(&format!("{p}/"))
+    }) {
+        return false;
+    }
+
     if matches!(
         trimmed,
-        "c:" | "c:\\windows" | "c:\\program files" | "c:\\users" | "/" | "/home" | "/usr" | "/etc"
+        "c:" | "c:\\users" | "/" | "/home" | "/root" | "/var"
     ) {
         return false;
     }
@@ -70,9 +106,8 @@ pub fn is_safe_cleanup_path(path: &Path) -> bool {
             | "node_modules"
             | "target"
             | "trash"
-    ) || normalized.contains("\\cache\\")
-        || normalized.contains("/.cache/")
-        || normalized.contains("\\temp")
+    ) || trimmed.contains("\\appdata\\local\\temp")
+        || trimmed.contains("/.cache/")
 }
 
 #[cfg(test)]
@@ -82,9 +117,22 @@ mod tests {
     #[test]
     fn blocks_dangerous_paths_and_allows_safe_caches() {
         assert!(!is_safe_cleanup_path(Path::new(r"C:\Windows")));
+        assert!(!is_safe_cleanup_path(Path::new(
+            r"C:\Windows\System32\cache"
+        )));
+        assert!(!is_safe_cleanup_path(Path::new(
+            r"C:\Program Files\App\cache"
+        )));
         assert!(!is_safe_cleanup_path(Path::new(r"C:\Users")));
         assert!(!is_safe_cleanup_path(Path::new("/")));
         assert!(!is_safe_cleanup_path(Path::new("/etc")));
+        assert!(!is_safe_cleanup_path(Path::new("/usr/lib/cache")));
+        assert!(!is_safe_cleanup_path(Path::new(
+            r"C:\Users\mathe\Documents\..\AppData\Local\Temp"
+        )));
+        assert!(!is_safe_cleanup_path(Path::new(
+            "/home/alice/.cache/../Documents"
+        )));
         assert!(is_safe_cleanup_path(Path::new(
             r"C:\Users\mathe\AppData\Local\Temp"
         )));

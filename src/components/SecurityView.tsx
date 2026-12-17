@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
+import { useScanCache } from "../context/ScanCacheContext";
 import {
   getPackageDetails,
   runSecurityAudit,
@@ -22,11 +23,7 @@ import {
   updateDriver,
   upgradePackage,
 } from "../lib/tauri";
-import type {
-  CheckStatus,
-  PackageDetails,
-  SecurityAuditReport,
-} from "../types/systrim";
+import type { CheckStatus, PackageDetails } from "../types/systrim";
 import { DriverUpdateModal } from "./DriverUpdateModal";
 import { Badge, type BadgeTone } from "./ui/Badge";
 import { Button } from "./ui/Button";
@@ -45,7 +42,8 @@ const CHECK_BADGE: Record<
 };
 
 export function SecurityView() {
-  const [report, setReport] = useState<SecurityAuditReport | null>(null);
+  const { securityReport: report, setSecurityReport: setReport } =
+    useScanCache();
   const [scanning, setScanning] = useState(false);
   const [busyPackageId, setBusyPackageId] = useState<string | null>(null);
   const [expandedPkgId, setExpandedPkgId] = useState<string | null>(null);

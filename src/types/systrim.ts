@@ -359,6 +359,14 @@ export interface UnifiedCorrelationReport {
   incidents: CorrelatedIncident[];
 }
 
+export interface UnifiedCorrelationBundle {
+  report: UnifiedCorrelationReport;
+  health: HealthReport;
+  security: SecurityAuditReport;
+  diagnostics: DiagnosticDigest;
+  disk: DiskScanReport;
+}
+
 export type BootImpact = "high" | "medium" | "low";
 export type BootAction = "disable" | "defer" | "restore";
 

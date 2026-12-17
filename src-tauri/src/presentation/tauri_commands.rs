@@ -1,5 +1,5 @@
 use crate::application::{correlation_use_cases, optimization_use_cases};
-use crate::domain::correlation::UnifiedCorrelationReport;
+use crate::domain::correlation::UnifiedCorrelationBundle;
 use crate::domain::diagnostics::{AiConfig, AiDiagnosisReport, DiagnosticDigest};
 use crate::domain::disk::{CleanResult, DiskScanReport};
 use crate::domain::health::{HealthAiReport, HealthReport, TelemetryHistoryResponse};
@@ -173,7 +173,7 @@ pub fn get_telemetry_history(minutes: u32) -> TelemetryHistoryResponse {
 }
 
 #[tauri::command]
-pub async fn run_unified_correlation() -> Result<UnifiedCorrelationReport, String> {
+pub async fn run_unified_correlation() -> Result<UnifiedCorrelationBundle, String> {
     correlation_use_cases::run_unified_correlation().await
 }
 

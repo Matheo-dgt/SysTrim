@@ -52,6 +52,17 @@ pub struct UnifiedCorrelationReport {
     pub incidents: Vec<CorrelatedIncident>,
 }
 
+/// Bundle complet renvoyé par le diagnostic unifié afin de pré-remplir
+/// instantanément les 4 onglets (Santé, Sécurité, Diagnostic IA, Disque).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnifiedCorrelationBundle {
+    pub report: UnifiedCorrelationReport,
+    pub health: HealthReport,
+    pub security: SecurityAuditReport,
+    pub diagnostics: DiagnosticDigest,
+    pub disk: DiskScanReport,
+}
+
 fn bytes_to_mb(bytes: u64) -> u64 {
     bytes / (1024 * 1024)
 }

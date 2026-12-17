@@ -12,17 +12,14 @@ import {
   Sparkles,
   Thermometer,
 } from "lucide-react";
+import { useScanCache } from "../context/ScanCacheContext";
 import {
   aiProviderDisplayName,
   toAiConfig,
   type AiSettings,
 } from "../lib/aiSettings";
 import { analyzeHealthAi, getHealthReport } from "../lib/tauri";
-import type {
-  HealthAiReport,
-  HealthReport,
-  ThermalStatus,
-} from "../types/systrim";
+import type { ThermalStatus } from "../types/systrim";
 import {
   TelemetryHistoryModal,
   type ComponentFocus,
@@ -55,8 +52,12 @@ export function HealthView({
   onGoToDiskScanner,
   onNavigateTab,
 }: HealthViewProps) {
-  const [report, setReport] = useState<HealthReport | null>(null);
-  const [aiReport, setAiReport] = useState<HealthAiReport | null>(null);
+  const {
+    healthReport: report,
+    setHealthReport: setReport,
+    healthAiReport: aiReport,
+    setHealthAiReport: setAiReport,
+  } = useScanCache();
   const [loading, setLoading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,11 +74,13 @@ export function HealthView({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setReport]);
 
   useEffect(() => {
-    void loadHealth();
-  }, [loadHealth]);
+    if (!report) {
+      void loadHealth();
+    }
+  }, [report, loadHealth]);
 
   const handleAnalyzeAi = async () => {
     if (!report) return;

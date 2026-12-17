@@ -13,12 +13,9 @@ import {
   Stethoscope,
   Wrench,
 } from "lucide-react";
+import { useScanCache } from "../context/ScanCacheContext";
 import { runUnifiedCorrelation } from "../lib/tauri";
-import type {
-  CorrelationModule,
-  Severity,
-  UnifiedCorrelationReport,
-} from "../types/systrim";
+import type { CorrelationModule, Severity } from "../types/systrim";
 import { Badge, type BadgeTone } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { Panel } from "./ui/Panel";
@@ -59,7 +56,7 @@ const TAB_LABELS: Record<string, string> = {
 export function UnifiedCorrelationPanel({
   onNavigateTab,
 }: UnifiedCorrelationPanelProps) {
-  const [report, setReport] = useState<UnifiedCorrelationReport | null>(null);
+  const { correlationReport: report, applyUnifiedBundle } = useScanCache();
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,8 +64,8 @@ export function UnifiedCorrelationPanel({
     setRunning(true);
     setError(null);
     try {
-      const res = await runUnifiedCorrelation();
-      setReport(res);
+      const bundle = await runUnifiedCorrelation();
+      applyUnifiedBundle(bundle);
     } catch (err) {
       setError(`Échec de la corrélation multi-modules : ${String(err)}`);
     } finally {
@@ -180,6 +177,11 @@ export function UnifiedCorrelationPanel({
                 </p>
                 <p className="mt-0.5 text-sm font-medium text-ink">
                   {report.overall_verdict}
+                </p>
+                <p className="mt-1 flex items-center gap-1 text-[11px] text-safe">
+                  <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  Les 4 onglets (Santé, Sécurité, Diagnostic IA, Disque) sont
+                  pré-remplis automatiquement.
                 </p>
               </div>
             </div>

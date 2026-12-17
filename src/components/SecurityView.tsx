@@ -1,15 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpCircle,
+  Bug,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
   Cpu,
+  ExternalLink,
   FolderOpen,
   Globe,
   HelpCircle,
+  Loader2,
   Lock,
   Package,
   ShieldAlert,
@@ -18,8 +21,10 @@ import {
   Unlock,
 } from "lucide-react";
 import { useScanCache } from "../context/ScanCacheContext";
+import { toAiConfig, type AiSettings } from "../lib/aiSettings";
 import {
   blockListeningPort,
+  checkPackagesVulnerabilities,
   getPackageDetails,
   runSecurityAudit,
   unblockListeningPort,
@@ -27,7 +32,11 @@ import {
   updateDriver,
   upgradePackage,
 } from "../lib/tauri";
-import type { CheckStatus, PackageDetails } from "../types/systrim";
+import type {
+  CheckStatus,
+  CveSeverity,
+  PackageDetails,
+} from "../types/systrim";
 import { DriverUpdateModal } from "./DriverUpdateModal";
 import { Badge, type BadgeTone } from "./ui/Badge";
 import { Button } from "./ui/Button";
@@ -45,10 +54,33 @@ const CHECK_BADGE: Record<
   unknown: { label: "Indéterminé", tone: "neutral", icon: HelpCircle },
 };
 
-export function SecurityView() {
-  const { securityReport: report, setSecurityReport: setReport } =
-    useScanCache();
+const CVE_BADGE: Record<
+  CveSeverity,
+  { label: string; tone: BadgeTone }
+> = {
+  critical: { label: "CVE Critique", tone: "danger" },
+  high: { label: "Faille élevée", tone: "danger" },
+  medium: { label: "Faille modérée", tone: "warn" },
+  low: { label: "Risque faible", tone: "cobalt" },
+  none: { label: "Aucune CVE connue", tone: "safe" },
+  unknown: { label: "Non évalué", tone: "neutral" },
+};
+
+interface SecurityViewProps {
+  aiSettings: AiSettings;
+}
+
+export function SecurityView({ aiSettings }: SecurityViewProps) {
+  const {
+    securityReport: report,
+    setSecurityReport: setReport,
+    packageVulns,
+    setPackageVulns,
+    vulnsCheckedForTimestamp,
+    setVulnsCheckedForTimestamp,
+  } = useScanCache();
   const [scanning, setScanning] = useState(false);
+  const [checkingCves, setCheckingCves] = useState(false);
   const [busyPackageId, setBusyPackageId] = useState<string | null>(null);
   const [expandedPkgId, setExpandedPkgId] = useState<string | null>(null);
   const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(
@@ -64,6 +96,50 @@ export function SecurityView() {
     message: string;
     tone: "success" | "error";
   } | null>(null);
+
+  // Analyse CVE automatique (NIST NVD + enrichissement IA si configurée) dès qu'un rapport contient des logiciels obsolètes
+  useEffect(() => {
+    if (!report || report.outdated_packages.length === 0) return;
+    if (vulnsCheckedForTimestamp === report.generated_at) return;
+
+    let cancelled = false;
+    setCheckingCves(true);
+    setVulnsCheckedForTimestamp(report.generated_at);
+
+    const hasAiReady =
+      aiSettings.provider === "ollama"
+        ? Boolean(aiSettings.endpoint.trim())
+        : Boolean(aiSettings.apiKey.trim());
+
+    void checkPackagesVulnerabilities(
+      report.outdated_packages,
+      hasAiReady ? toAiConfig(aiSettings) : null
+    )
+      .then((results) => {
+        if (cancelled) return;
+        const map: Record<string, (typeof results)[number]> = {};
+        for (const item of results) {
+          map[item.package_id] = item;
+        }
+        setPackageVulns(map);
+      })
+      .catch(() => {
+        // Dégradation silencieuse si hors-ligne
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingCves(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    report,
+    vulnsCheckedForTimestamp,
+    aiSettings,
+    setPackageVulns,
+    setVulnsCheckedForTimestamp,
+  ]);
 
   const handleTogglePortBlock = async (
     protocol: string,
@@ -341,13 +417,34 @@ export function SecurityView() {
 
           {/* 2. Outdated Software */}
           <section aria-labelledby="packages-heading">
-            <h3
-              id="packages-heading"
-              className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-ink"
-            >
-              <Package className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
-              Logiciels obsolètes ({report.outdated_packages.length})
-            </h3>
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <h3
+                id="packages-heading"
+                className="flex items-center gap-2 text-sm font-semibold text-ink"
+              >
+                <Package
+                  className="h-4 w-4 text-ink-subtle"
+                  aria-hidden="true"
+                />
+                Logiciels obsolètes ({report.outdated_packages.length})
+              </h3>
+              {checkingCves ? (
+                <span className="inline-flex items-center gap-1.5 text-xs text-cobalt">
+                  <Loader2
+                    className="h-3.5 w-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                  Analyse automatique des failles (CVE / NVD)...
+                </span>
+              ) : (
+                Object.keys(packageVulns).length > 0 && (
+                  <Badge tone="cobalt">
+                    <Bug className="h-3 w-3" aria-hidden="true" />
+                    Analyse CVE automatique active
+                  </Badge>
+                )
+              )}
+            </div>
             {report.outdated_packages.length === 0 ? (
               <Panel className="flex items-center gap-2.5 p-4 text-sm text-safe">
                 <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
@@ -364,9 +461,22 @@ export function SecurityView() {
                   const isLoadingDetails = loadingDetailsId === pkg.package_id;
                   const isConfirmingUninstall =
                     confirmUninstallId === pkg.package_id;
+                  const vuln = packageVulns[pkg.package_id];
+                  const cveMeta = vuln ? CVE_BADGE[vuln.highest_severity] : null;
+                  const isHighCve =
+                    vuln &&
+                    (vuln.highest_severity === "critical" ||
+                      vuln.highest_severity === "high");
 
                   return (
-                    <div key={pkg.package_id}>
+                    <div
+                      key={pkg.package_id}
+                      className={
+                        isHighCve
+                          ? "border-l-2 border-l-danger bg-danger-soft/20"
+                          : ""
+                      }
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-chassis/40">
                         <button
                           type="button"
@@ -395,6 +505,15 @@ export function SecurityView() {
                               <Badge tone="neutral" mono>
                                 {pkg.package_id}
                               </Badge>
+                              {cveMeta && (
+                                <Badge tone={cveMeta.tone}>
+                                  <Bug className="h-3 w-3" aria-hidden="true" />
+                                  {cveMeta.label}
+                                  {vuln.cves.length > 0
+                                    ? ` (${vuln.cves.length})`
+                                    : ""}
+                                </Badge>
+                              )}
                             </div>
                             <p className="mt-1 font-mono text-xs text-ink-muted">
                               {pkg.installed_version} →{" "}
@@ -402,6 +521,11 @@ export function SecurityView() {
                                 {pkg.available_version}
                               </span>
                             </p>
+                            {vuln?.ai_summary && !isExpanded && (
+                              <p className="mt-1 max-w-[70ch] text-xs text-ink-muted">
+                                {vuln.ai_summary}
+                              </p>
+                            )}
                           </div>
                         </button>
 
@@ -473,6 +597,73 @@ export function SecurityView() {
                                   </p>
                                 </div>
                               </div>
+
+                              {vuln &&
+                                (vuln.ai_summary || vuln.cves.length > 0) && (
+                                  <div className="rounded-md border border-line bg-surface p-3.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                                        <Bug
+                                          className="h-3.5 w-3.5 text-danger"
+                                          aria-hidden="true"
+                                        />
+                                        Vulnérabilités &amp; risque sécurité
+                                      </p>
+                                      <Badge tone="neutral">
+                                        {vuln.source === "nvd_and_ai"
+                                          ? "NIST NVD + Synthèse IA"
+                                          : vuln.source === "nvd"
+                                            ? "Base officielle NIST NVD"
+                                            : vuln.source === "ai_estimate"
+                                              ? "Estimation IA"
+                                              : "Vérifié"}
+                                      </Badge>
+                                    </div>
+                                    {vuln.ai_summary && (
+                                      <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
+                                        {vuln.ai_summary}
+                                      </p>
+                                    )}
+                                    {vuln.cves.length > 0 && (
+                                      <div className="mt-2.5 space-y-1.5">
+                                        {vuln.cves.map((cve) => (
+                                          <div
+                                            key={cve.id}
+                                            className="rounded border border-line bg-chassis/60 px-2.5 py-2 text-xs"
+                                          >
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                              <a
+                                                href={cve.reference_url}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="inline-flex items-center gap-1 font-mono font-semibold text-cobalt hover:underline"
+                                              >
+                                                {cve.id}
+                                                <ExternalLink
+                                                  className="h-3 w-3"
+                                                  aria-hidden="true"
+                                                />
+                                              </a>
+                                              {cve.cvss_score !== null && (
+                                                <Badge
+                                                  tone={
+                                                    CVE_BADGE[cve.severity].tone
+                                                  }
+                                                  mono
+                                                >
+                                                  CVSS {cve.cvss_score}
+                                                </Badge>
+                                              )}
+                                            </div>
+                                            <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
+                                              {cve.description}
+                                            </p>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
 
                               {details?.install_location && (
                                 <p className="flex items-center gap-1.5 truncate font-mono text-[11px] text-ink-subtle">

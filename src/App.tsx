@@ -833,7 +833,7 @@ export default function App() {
               />
             )}
 
-            {tab === "security" && <SecurityView />}
+            {tab === "security" && <SecurityView aiSettings={aiSettings} />}
 
             {tab === "snapshots" && (
               <SnapshotsView

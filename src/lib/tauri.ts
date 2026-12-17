@@ -14,7 +14,9 @@ import type {
   DriverUpdateResult,
   HealthAiReport,
   HealthReport,
+  OutdatedPackage,
   PackageDetails,
+  PackageVulnerabilityReport,
   PortFirewallResult,
   ProcessKillResult,
   RuleStatus,
@@ -905,6 +907,53 @@ export async function unblockListeningPort(
     blocked: false,
     message: `Simulation : règle pare-feu supprimée pour le port ${protocol.toUpperCase()} ${port}.`,
   };
+}
+
+export async function checkPackagesVulnerabilities(
+  packages: OutdatedPackage[],
+  aiConfig: AiConfig | null
+): Promise<PackageVulnerabilityReport[]> {
+  if (isTauriRuntime()) {
+    return invoke<PackageVulnerabilityReport[]>(
+      "check_packages_vulnerabilities",
+      {
+        packages,
+        aiConfig,
+      }
+    );
+  }
+  await new Promise((r) => setTimeout(r, 450));
+  return packages.map((pkg, idx) => {
+    if (idx === 0) {
+      return {
+        package_id: pkg.package_id,
+        name: pkg.name,
+        highest_severity: "high",
+        cves: [
+          {
+            id: "CVE-2024-11477",
+            severity: "high",
+            cvss_score: 7.8,
+            description:
+              "Faille de débordement mémoire lors de la décompression d'archives spécialement conçues.",
+            reference_url: "https://nvd.nist.gov/vuln/detail/CVE-2024-11477",
+          },
+        ],
+        ai_summary:
+          "Mise à jour prioritaire recommandée : cette ancienne version expose à une faille de sécurité élevée sur les fichiers téléchargés.",
+        source: aiConfig ? "nvd_and_ai" : "nvd",
+      };
+    }
+    return {
+      package_id: pkg.package_id,
+      name: pkg.name,
+      highest_severity: "medium",
+      cves: [],
+      ai_summary:
+        "Correctifs de sécurité mineurs inclus dans la nouvelle version : mise à jour conseillée.",
+      source: aiConfig ? "ai_estimate" : "clean",
+    };
+  });
 }
 
 export async function updateDriver(deviceName: string): Promise<string> {

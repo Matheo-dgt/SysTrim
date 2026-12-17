@@ -81,6 +81,36 @@ pub struct ListeningPort {
     pub blocked_by_systrim: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CveSeverity {
+    Critical,
+    High,
+    Medium,
+    Low,
+    None,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CveEntry {
+    pub id: String,
+    pub severity: CveSeverity,
+    pub cvss_score: Option<f32>,
+    pub description: String,
+    pub reference_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageVulnerabilityReport {
+    pub package_id: String,
+    pub name: String,
+    pub highest_severity: CveSeverity,
+    pub cves: Vec<CveEntry>,
+    pub ai_summary: Option<String>,
+    pub source: String, // "nvd_and_ai" | "nvd" | "ai_estimate" | "clean"
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PortFirewallResult {
     pub protocol: String,
@@ -322,6 +352,63 @@ pub fn classify_listening_port(
     }
 }
 
+/// Classe un score CVSS (0.0 à 10.0) en sévérité CVE normalisée.
+pub fn classify_cvss_score(score: f32) -> CveSeverity {
+    if score >= 9.0 {
+        CveSeverity::Critical
+    } else if score >= 7.0 {
+        CveSeverity::High
+    } else if score >= 4.0 {
+        CveSeverity::Medium
+    } else if score > 0.0 {
+        CveSeverity::Low
+    } else {
+        CveSeverity::None
+    }
+}
+
+/// Rang de priorité d'une sévérité CVE (0 = plus critique).
+pub fn cve_severity_rank(sev: &CveSeverity) -> u8 {
+    match sev {
+        CveSeverity::Critical => 0,
+        CveSeverity::High => 1,
+        CveSeverity::Medium => 2,
+        CveSeverity::Low => 3,
+        CveSeverity::None => 4,
+        CveSeverity::Unknown => 5,
+    }
+}
+
+/// Extrait un terme de recherche produit propre pour interroger NVD (retire numéros de version et parenthèses).
+pub fn extract_cve_search_term(name: &str, package_id: &str) -> String {
+    let cleaned: String = name
+        .split('(')
+        .next()
+        .unwrap_or(name)
+        .split_whitespace()
+        .take_while(|tok| {
+            !tok.chars()
+                .next()
+                .map(|c| c.is_ascii_digit())
+                .unwrap_or(false)
+        })
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let candidate = cleaned.trim();
+    if candidate.len() >= 3 {
+        return candidate.to_string();
+    }
+
+    package_id
+        .split('.')
+        .next_back()
+        .unwrap_or(package_id)
+        .trim()
+        .to_string()
+}
+
 pub fn is_safe_package_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
@@ -442,6 +529,23 @@ Git                Git.Git             2.45.0    2.47.1     winget
         assert_eq!(
             systrim_firewall_rule_name("tcp", 445),
             "SysTrim_Block_TCP_445"
+        );
+    }
+
+    #[test]
+    fn classifies_cvss_scores_and_extracts_product_terms() {
+        assert_eq!(classify_cvss_score(9.8), CveSeverity::Critical);
+        assert_eq!(classify_cvss_score(7.5), CveSeverity::High);
+        assert_eq!(classify_cvss_score(5.3), CveSeverity::Medium);
+        assert_eq!(classify_cvss_score(2.1), CveSeverity::Low);
+
+        assert_eq!(
+            extract_cve_search_term("7-Zip 24.08 (x64)", "7zip.7zip"),
+            "7zip"
+        );
+        assert_eq!(
+            extract_cve_search_term("Mozilla Firefox 132.0", "Mozilla.Firefox"),
+            "Mozilla Firefox"
         );
     }
 }

@@ -10,15 +10,19 @@ import {
   FolderOpen,
   Globe,
   HelpCircle,
+  Lock,
   Package,
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  Unlock,
 } from "lucide-react";
 import { useScanCache } from "../context/ScanCacheContext";
 import {
+  blockListeningPort,
   getPackageDetails,
   runSecurityAudit,
+  unblockListeningPort,
   uninstallPackage,
   updateDriver,
   upgradePackage,
@@ -55,10 +59,43 @@ export function SecurityView() {
   >({});
   const [loadingDetailsId, setLoadingDetailsId] = useState<string | null>(null);
   const [showDriverModal, setShowDriverModal] = useState(false);
+  const [busyPortKey, setBusyPortKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<{
     message: string;
     tone: "success" | "error";
   } | null>(null);
+
+  const handleTogglePortBlock = async (
+    protocol: string,
+    port: number,
+    currentlyBlocked: boolean
+  ) => {
+    const key = `${protocol}:${port}`;
+    setBusyPortKey(key);
+    setNotice(null);
+    try {
+      const res = currentlyBlocked
+        ? await unblockListeningPort(protocol, port)
+        : await blockListeningPort(protocol, port);
+      setNotice({ tone: "success", message: res.message });
+      setReport((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          listening_ports: prev.listening_ports.map((item) =>
+            item.port === port &&
+            item.protocol.toUpperCase() === protocol.toUpperCase()
+              ? { ...item, blocked_by_systrim: res.blocked }
+              : item
+          ),
+        };
+      });
+    } catch (err) {
+      setNotice({ tone: "error", message: String(err) });
+    } finally {
+      setBusyPortKey(null);
+    }
+  };
 
   const handleScan = async () => {
     setScanning(true);
@@ -656,8 +693,13 @@ export function SecurityView() {
                       </p>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
-                      {isCritical ? (
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {p.blocked_by_systrim ? (
+                        <Badge tone="safe">
+                          <Lock className="h-3 w-3" aria-hidden="true" />
+                          Bloqué (Pare-feu SysTrim)
+                        </Badge>
+                      ) : isCritical ? (
                         <Badge tone="danger">
                           <ShieldAlert className="h-3 w-3" aria-hidden="true" />
                           Exposé · Risque élevé
@@ -675,6 +717,49 @@ export function SecurityView() {
                           <ShieldCheck className="h-3 w-3" aria-hidden="true" />
                           Local uniquement
                         </Badge>
+                      )}
+
+                      {p.can_block && (
+                        <Button
+                          variant={
+                            p.blocked_by_systrim
+                              ? "secondary"
+                              : isCritical
+                                ? "danger"
+                                : "secondary"
+                          }
+                          size="sm"
+                          disabled={busyPortKey === `${p.protocol}:${p.port}`}
+                          onClick={() =>
+                            void handleTogglePortBlock(
+                              p.protocol,
+                              p.port,
+                              p.blocked_by_systrim
+                            )
+                          }
+                        >
+                          {p.blocked_by_systrim ? (
+                            <>
+                              <Unlock
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              {busyPortKey === `${p.protocol}:${p.port}`
+                                ? "Déblocage..."
+                                : "Débloquer"}
+                            </>
+                          ) : (
+                            <>
+                              <Lock
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              {busyPortKey === `${p.protocol}:${p.port}`
+                                ? "Blocage..."
+                                : "Bloquer le port"}
+                            </>
+                          )}
+                        </Button>
                       )}
                     </div>
                   </div>

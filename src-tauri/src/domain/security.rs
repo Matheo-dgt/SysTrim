@@ -82,6 +82,14 @@ pub struct ListeningPort {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortFirewallResult {
+    pub protocol: String,
+    pub port: u16,
+    pub blocked: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityAuditReport {
     pub generated_at: DateTime<Utc>,
     pub os_family: String,
@@ -182,6 +190,21 @@ pub fn parse_winget_upgrade_output(stdout: &str) -> Vec<OutdatedPackage> {
 /// Ports vitaux réseau qui ne doivent jamais être bloqués en entrée/sortie par erreur.
 pub fn is_protected_firewall_port(port: u16) -> bool {
     matches!(port, 53 | 67 | 68 | 546 | 547)
+}
+
+/// Normalise un protocole réseau autorisé pour le pare-feu (`TCP` ou `UDP` uniquement).
+pub fn normalize_firewall_protocol(proto: &str) -> Option<&'static str> {
+    match proto.trim().to_ascii_uppercase().as_str() {
+        "TCP" => Some("TCP"),
+        "UDP" => Some("UDP"),
+        _ => None,
+    }
+}
+
+/// Nom canonique déterministe d'une règle pare-feu créée par SysTrim (permet un rollback exact).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn systrim_firewall_rule_name(protocol: &str, port: u16) -> String {
+    format!("SysTrim_Block_{}_{}", protocol.to_ascii_uppercase(), port)
 }
 
 /// Classification cybersécurité d'un port en écoute (Rouge = exposé risqué / inutile, Orange = LAN à vérifier, Vert = local uniquement).
@@ -409,5 +432,16 @@ Git                Git.Git             2.45.0    2.47.1     winget
 
         let dns = classify_listening_port("UDP".into(), "0.0.0.0".into(), 53, "dns".into(), false);
         assert!(!dns.can_block);
+    }
+
+    #[test]
+    fn validates_firewall_protocol_and_rule_names() {
+        assert_eq!(normalize_firewall_protocol("tcp"), Some("TCP"));
+        assert_eq!(normalize_firewall_protocol(" UDP "), Some("UDP"));
+        assert_eq!(normalize_firewall_protocol("TCP; calc.exe"), None);
+        assert_eq!(
+            systrim_firewall_rule_name("tcp", 445),
+            "SysTrim_Block_TCP_445"
+        );
     }
 }

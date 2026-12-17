@@ -112,6 +112,31 @@ pub fn is_protected_system_process(name: &str) -> bool {
             | "spoolsv"
             | "memory compression"
             | "systrim"
+            | "msedgewebview2"
+            | "shellexperiencehost"
+            | "startmenuexperiencehost"
+            | "textinputhost"
+            | "searchhost"
+            | "searchapp"
+            | "lockapp"
+            | "smartscreen"
+            | "wudfhost"
+            | "dashost"
+            | "dllhost"
+            | "nvdisplay.container"
+            | "nvcontainer"
+            | "amdrsserv"
+            | "igfxem"
+            | "igfxtray"
+            | "igfxcuiservice"
+            | "rtkauduservice64"
+            | "wlanext"
+            | "vmmem"
+            | "vmmemwsl"
+            | "wslservice"
+            | "vgtray"
+            | "vgc"
+            | "easyanticheat"
             | "systemd"
             | "init"
             | "kthreadd"
@@ -182,6 +207,9 @@ mod tests {
         assert!(is_protected_system_process("dwm.exe"));
         assert!(is_protected_system_process("systemd"));
         assert!(is_protected_system_process("SysTrim.exe"));
+        assert!(is_protected_system_process("msedgewebview2.exe"));
+        assert!(is_protected_system_process("NVDisplay.Container.exe"));
+        assert!(is_protected_system_process("ShellExperienceHost.exe"));
 
         assert!(!is_protected_system_process("Discord.exe"));
         assert!(!is_protected_system_process("Spotify.exe"));

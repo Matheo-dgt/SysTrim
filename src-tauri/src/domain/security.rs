@@ -174,6 +174,22 @@ pub fn is_safe_package_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
 }
 
+/// Empêche la désinstallation accidentelle de runtimes critiques (VC++, .NET, WebView2, DirectX) ou pilotes matériels.
+pub fn is_protected_package_id(id: &str) -> bool {
+    let lower = id.trim().to_lowercase();
+    lower.starts_with("microsoft.vcredist")
+        || lower.starts_with("microsoft.dotnet")
+        || lower.starts_with("microsoft.edgewebview2")
+        || lower.starts_with("microsoft.directx")
+        || lower.starts_with("microsoft.windowsappruntime")
+        || lower.starts_with("microsoft.vclibs")
+        || lower.starts_with("microsoft.ui.xaml")
+        || lower.contains("displaydriver")
+        || lower.contains("graphicsdriver")
+        || lower.contains("chipset")
+        || lower.contains("physx")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +235,15 @@ Git                Git.Git             2.45.0    2.47.1     winget
         assert!(is_safe_package_id("Mozilla.Firefox"));
         assert!(!is_safe_package_id("Mozilla.Firefox && calc.exe"));
         assert!(!is_safe_package_id(""));
+    }
+
+    #[test]
+    fn protects_critical_runtimes_from_uninstall() {
+        assert!(is_protected_package_id("Microsoft.VCRedist.2015+.x64"));
+        assert!(is_protected_package_id("Microsoft.EdgeWebView2Runtime"));
+        assert!(is_protected_package_id("Microsoft.DotNet.DesktopRuntime.8"));
+        assert!(!is_protected_package_id("7zip.7zip"));
+        assert!(!is_protected_package_id("Mozilla.Firefox"));
     }
 
     #[test]

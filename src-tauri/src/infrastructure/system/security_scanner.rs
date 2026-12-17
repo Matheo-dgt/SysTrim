@@ -1,6 +1,7 @@
 use crate::domain::security::{
-    compute_security_score, is_safe_package_id, CheckStatus, DriverInfo, DriverUpdateResult,
-    ListeningPort, OutdatedPackage, PackageDetails, SecurityAuditReport, SecurityCheck,
+    compute_security_score, is_protected_package_id, is_safe_package_id, CheckStatus, DriverInfo,
+    DriverUpdateResult, ListeningPort, OutdatedPackage, PackageDetails, SecurityAuditReport,
+    SecurityCheck,
 };
 use chrono::Utc;
 
@@ -130,6 +131,11 @@ pub fn uninstall_single_package(package_id: &str) -> Result<String, String> {
     if !is_safe_package_id(package_id) {
         return Err("Identifiant de paquet invalide.".into());
     }
+    if is_protected_package_id(package_id) {
+        return Err(format!(
+            "Sécurité : « {package_id} » est un composant système ou runtime critique et ne peut pas être désinstallé depuis SysTrim."
+        ));
+    }
 
     #[cfg(target_os = "windows")]
     {
@@ -220,24 +226,79 @@ pub fn install_driver_update_for_device(device_name: &str) -> DriverUpdateResult
         let safe_name: String = device_name
             .chars()
             .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
-            .take(50)
+            .take(64)
             .collect();
-        let keyword = safe_name.split_whitespace().next().unwrap_or(&safe_name);
+        let trimmed_name = safe_name.trim();
+        let tokens: Vec<&str> = trimmed_name
+            .split_whitespace()
+            .filter(|t| {
+                let l = t.to_lowercase();
+                l.len() >= 3
+                    && !matches!(
+                        l.as_str(),
+                        "intel"
+                            | "amd"
+                            | "nvidia"
+                            | "microsoft"
+                            | "realtek"
+                            | "generic"
+                            | "standard"
+                            | "usb"
+                            | "pci"
+                            | "controller"
+                            | "device"
+                            | "adapter"
+                    )
+            })
+            .take(3)
+            .collect();
+
+        if tokens.is_empty() {
+            return DriverUpdateResult {
+                device_name: device_name.to_string(),
+                status: "needs_admin".into(),
+                message: "Nom de périphérique trop générique pour un appariement automatique sûr : ouvrez Windows Update pour vérifier manuellement.".into(),
+            };
+        }
+
+        let ps_tokens = tokens
+            .iter()
+            .map(|t| format!("'{}'", t.replace('\'', "''")))
+            .collect::<Vec<_>>()
+            .join(", ");
 
         let script = format!(
-            r#"$kw = '{keyword}'
+            r#"$tokens = @({ps_tokens})
 try {{
     $session = New-Object -ComObject Microsoft.Update.Session
     $searcher = $session.CreateUpdateSearcher()
     $result = $searcher.Search("IsInstalled=0 and Type='Driver'")
     $matching = New-Object -ComObject Microsoft.Update.UpdateColl
     foreach ($u in $result.Updates) {{
-        if ($u.Title -like "*$kw*") {{
+        $title = [string]$u.Title
+        $model = if ($u.DriverModel) {{ [string]$u.DriverModel }} else {{ '' }}
+        $combined = "$title $model"
+        # Sécurité hardware : ne JAMAIS flasher automatiquement un BIOS / UEFI / Firmware système
+        if ($combined -match 'Firmware|BIOS|UEFI|Microcode') {{
+            continue
+        }}
+        $allMatch = $true
+        foreach ($tk in $tokens) {{
+            if ($combined -notlike "*$tk*") {{
+                $allMatch = $false
+                break
+            }}
+        }}
+        if ($allMatch) {{
             $matching.Add($u) | Out-Null
         }}
     }}
     if ($matching.Count -eq 0) {{
         [PSCustomObject]@{{ status='up_to_date'; message='Aucun pilote plus récent publié sur Windows Update pour ce périphérique.' }} | ConvertTo-Json -Compress
+        exit 0
+    }}
+    if ($matching.Count -gt 1) {{
+        [PSCustomObject]@{{ status='needs_admin'; message="Plusieurs pilotes candidats détectés ($($matching.Count)) : par sécurité, sélectionnez-le manuellement dans Windows Update." }} | ConvertTo-Json -Compress
         exit 0
     }}
     $downloader = $session.CreateUpdateDownloader()

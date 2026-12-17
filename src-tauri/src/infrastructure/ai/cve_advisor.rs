@@ -15,8 +15,8 @@ fn nvd_http_client() -> Option<&'static reqwest::Client> {
         return Some(c);
     }
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(7))
-        .connect_timeout(std::time::Duration::from_secs(4))
+        .timeout(std::time::Duration::from_secs(4))
+        .connect_timeout(std::time::Duration::from_secs(3))
         .user_agent("SysTrim/0.1 (Security Audit)")
         .build()
         .ok()?;
@@ -24,14 +24,20 @@ fn nvd_http_client() -> Option<&'static reqwest::Client> {
     NVD_CLIENT.get()
 }
 
+enum NvdLookupOutcome {
+    Found(Vec<CveEntry>),
+    RateLimitedOrOffline,
+}
+
 /// Interroge la base publique NIST NVD v2.0 pour récupérer de vraies CVE vérifiées (sans clé API).
-async fn query_nvd_cves(search_term: &str) -> Vec<CveEntry> {
+/// Inclut un disjoncteur (circuit-breaker) sur 403/429 ou erreur réseau pour ne jamais ralentir l'application.
+async fn query_nvd_cves(search_term: &str) -> NvdLookupOutcome {
     let trimmed = search_term.trim();
     if trimmed.len() < 3 {
-        return Vec::new();
+        return NvdLookupOutcome::Found(Vec::new());
     }
     let Some(client) = nvd_http_client() else {
-        return Vec::new();
+        return NvdLookupOutcome::RateLimitedOrOffline;
     };
 
     let resp = match client
@@ -45,15 +51,19 @@ async fn query_nvd_cves(search_term: &str) -> Vec<CveEntry> {
         .await
     {
         Ok(r) if r.status().is_success() => r,
-        _ => return Vec::new(),
+        Ok(r) if r.status().as_u16() == 403 || r.status().as_u16() == 429 => {
+            return NvdLookupOutcome::RateLimitedOrOffline;
+        }
+        Ok(_) => return NvdLookupOutcome::Found(Vec::new()),
+        Err(_) => return NvdLookupOutcome::RateLimitedOrOffline,
     };
 
     let Ok(val) = resp.json::<serde_json::Value>().await else {
-        return Vec::new();
+        return NvdLookupOutcome::Found(Vec::new());
     };
 
     let Some(vulns) = val["vulnerabilities"].as_array() else {
-        return Vec::new();
+        return NvdLookupOutcome::Found(Vec::new());
     };
 
     let mut entries = Vec::new();
@@ -95,7 +105,27 @@ async fn query_nvd_cves(search_term: &str) -> Vec<CveEntry> {
     }
 
     entries.sort_by_key(|c| cve_severity_rank(&c.severity));
-    entries
+    NvdLookupOutcome::Found(entries)
+}
+
+fn is_high_exposure_package(pkg: &OutdatedPackage) -> bool {
+    let s = format!("{} {}", pkg.name, pkg.package_id).to_lowercase();
+    s.contains("firefox")
+        || s.contains("chrome")
+        || s.contains("edge")
+        || s.contains("brave")
+        || s.contains("opera")
+        || s.contains("7zip")
+        || s.contains("7-zip")
+        || s.contains("winrar")
+        || s.contains("vlc")
+        || s.contains("git")
+        || s.contains("python")
+        || s.contains("node")
+        || s.contains("openssl")
+        || s.contains("curl")
+        || s.contains("java")
+        || s.contains("adobe")
 }
 
 fn parse_ai_severity(raw: &str) -> CveSeverity {
@@ -114,16 +144,30 @@ pub async fn check_outdated_packages_vulnerabilities(
     packages: Vec<OutdatedPackage>,
     ai_config: Option<AiConfig>,
 ) -> Result<Vec<PackageVulnerabilityReport>, String> {
-    let subset: Vec<OutdatedPackage> = packages.into_iter().take(12).collect();
+    let mut subset: Vec<OutdatedPackage> = packages.into_iter().take(12).collect();
     if subset.is_empty() {
         return Ok(Vec::new());
     }
+    // Priorise les logiciels à forte surface d'attaque pour les 5 requêtes NVD autorisées / 30 s
+    subset.sort_by_key(|p| !is_high_exposure_package(p));
 
-    // Phase 1 : Interrogation NVD (parallèle mais bornée à 12 paquets max, dégradée gracieusement si hors-ligne)
+    // Phase 1 : Interrogation NVD (max 5 paquets pour respecter la limite NIST + circuit-breaker immédiat)
     let mut base_reports: Vec<PackageVulnerabilityReport> = Vec::with_capacity(subset.len());
-    for pkg in &subset {
-        let term = extract_cve_search_term(&pkg.name, &pkg.package_id);
-        let cves = query_nvd_cves(&term).await;
+    let mut nvd_available = true;
+    for (idx, pkg) in subset.iter().enumerate() {
+        let cves = if nvd_available && idx < 5 {
+            let term = extract_cve_search_term(&pkg.name, &pkg.package_id);
+            match query_nvd_cves(&term).await {
+                NvdLookupOutcome::Found(list) => list,
+                NvdLookupOutcome::RateLimitedOrOffline => {
+                    nvd_available = false;
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+
         let highest = cves
             .iter()
             .min_by_key(|c| cve_severity_rank(&c.severity))

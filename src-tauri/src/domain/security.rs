@@ -217,9 +217,25 @@ pub fn parse_winget_upgrade_output(stdout: &str) -> Vec<OutdatedPackage> {
     results
 }
 
-/// Ports vitaux réseau qui ne doivent jamais être bloqués en entrée/sortie par erreur.
+/// Ports vitaux réseau/authentification/VPN qui ne doivent jamais être bloqués par erreur.
 pub fn is_protected_firewall_port(port: u16) -> bool {
-    matches!(port, 53 | 67 | 68 | 546 | 547)
+    matches!(
+        port,
+        53 | 67 | 68 | 88 | 123 | 389 | 500 | 546 | 547 | 636 | 4500
+    )
+}
+
+/// Indique si le port est un port RPC dynamique éphémère (>= 49152) d'un processus noyau Windows.
+fn is_ephemeral_core_os_port(port: u16, process_name: &str) -> bool {
+    if port < 49152 {
+        return false;
+    }
+    let lower = process_name.trim().to_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    matches!(
+        stem,
+        "lsass" | "wininit" | "services" | "smss" | "csrss" | "svchost" | "system" | "spoolsv"
+    )
 }
 
 /// Normalise un protocole réseau autorisé pour le pare-feu (`TCP` ou `UDP` uniquement).
@@ -325,10 +341,18 @@ pub fn classify_listening_port(
         ),
     };
 
+    let is_ephemeral_os = is_ephemeral_core_os_port(port, &process_name);
+
     let (risk_level, risk_reason) = if !exposed_externally {
         (
             PortRiskLevel::SafeLocal,
             "Écoute uniquement sur la boucle locale (127.0.0.1 / ::1) : non joignable depuis l'extérieur.".to_string(),
+        )
+    } else if is_ephemeral_os {
+        (
+            PortRiskLevel::SafeLocal,
+            "Port RPC dynamique éphémère géré automatiquement par Windows (change à chaque redémarrage, bloqué par défaut par le pare-feu Windows)."
+                .to_string(),
         )
     } else if let Some(crit) = critical_reason {
         (PortRiskLevel::CriticalExposed, crit.to_string())
@@ -336,7 +360,7 @@ pub fn classify_listening_port(
         (PortRiskLevel::WarnExposed, warn_reason.to_string())
     };
 
-    let can_block = exposed_externally && !is_protected_firewall_port(port);
+    let can_block = exposed_externally && !is_protected_firewall_port(port) && !is_ephemeral_os;
 
     ListeningPort {
         protocol,
@@ -519,6 +543,11 @@ Git                Git.Git             2.45.0    2.47.1     winget
 
         let dns = classify_listening_port("UDP".into(), "0.0.0.0".into(), 53, "dns".into(), false);
         assert!(!dns.can_block);
+
+        let lsass_rpc =
+            classify_listening_port("TCP".into(), "0.0.0.0".into(), 49668, "lsass".into(), false);
+        assert_eq!(lsass_rpc.risk_level, PortRiskLevel::SafeLocal);
+        assert!(!lsass_rpc.can_block);
     }
 
     #[test]

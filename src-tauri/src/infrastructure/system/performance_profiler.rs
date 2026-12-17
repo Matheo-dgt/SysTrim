@@ -664,6 +664,7 @@ pub fn scan_vampire_processes() -> VampireReport {
     // Regroupe par nom d'exécutable pour éviter 15 lignes Chrome/Discord/SteamWebHelper
     struct GroupAgg {
         lead_pid: u32,
+        lead_mem_mb: f32,
         name: String,
         total_mem_mb: f32,
         total_cpu: f32,
@@ -690,14 +691,16 @@ pub fn scan_vampire_processes() -> VampireReport {
         let key = name.to_lowercase();
         let entry = grouped.entry(key).or_insert(GroupAgg {
             lead_pid: pid_u32,
+            lead_mem_mb: mem_mb,
             name: name.clone(),
             total_mem_mb: 0.0,
             total_cpu: 0.0,
             has_visible_window: false,
             instance_count: 0,
         });
-        if mem_mb > entry.total_mem_mb || entry.instance_count == 0 {
+        if mem_mb > entry.lead_mem_mb {
             entry.lead_pid = pid_u32;
+            entry.lead_mem_mb = mem_mb;
         }
         entry.total_mem_mb += mem_mb;
         entry.total_cpu += cpu;

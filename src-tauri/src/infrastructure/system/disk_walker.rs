@@ -277,27 +277,41 @@ pub fn clean_target_path(raw_path: &str) -> Result<CleanResult, String> {
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
 
-    // Double contrôle projet pour node_modules / target
-    if dir_name == "node_modules"
-        && !canonical
+    // Double contrôle projet pour node_modules / target, et liste blanche stricte pour les autres caches
+    if dir_name == "node_modules" {
+        if !canonical
             .parent()
             .map(|p| p.join("package.json").exists())
             .unwrap_or(false)
-    {
-        return Err(
-            "Sécurité : suppression de node_modules refusée sans fichier package.json adjacent."
-                .into(),
-        );
-    }
-    if dir_name == "target"
-        && !canonical
+        {
+            return Err(
+                "Sécurité : suppression de node_modules refusée sans fichier package.json adjacent."
+                    .into(),
+            );
+        }
+    } else if dir_name == "target" {
+        if !canonical
             .parent()
             .map(|p| p.join("Cargo.toml").exists())
             .unwrap_or(false)
-    {
-        return Err(
-            "Sécurité : suppression de target refusée sans fichier Cargo.toml adjacent.".into(),
-        );
+        {
+            return Err(
+                "Sécurité : suppression de target refusée sans fichier Cargo.toml adjacent.".into(),
+            );
+        }
+    } else {
+        // Pour tout autre dossier (Temp, Cache, Shaders...), exiger qu'il corresponde exactement
+        // à l'un des emplacements système/dev officiels recensés par candidate_cache_targets().
+        let is_known_cache = candidate_cache_targets()
+            .into_iter()
+            .filter_map(|(_, _, _, p, _)| fs::canonicalize(p).ok())
+            .any(|allowed| allowed == canonical);
+        if !is_known_cache {
+            return Err(
+                "Sécurité : seul le nettoyage des caches système/dev officiels reconnus est autorisé (protection contre la suppression d'un dossier utilisateur nommé Temp/Cache)."
+                    .into(),
+            );
+        }
     }
 
     let (before_bytes, _) = measure_dir_parallel(&canonical);

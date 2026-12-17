@@ -13,18 +13,14 @@ import {
   Sparkles,
   Wrench,
 } from "lucide-react";
+import { useScanCache } from "../context/ScanCacheContext";
 import {
   aiProviderDisplayName,
   toAiConfig,
   type AiSettings,
 } from "../lib/aiSettings";
 import { analyzeDiagnosticsAi, scanDiagnostics } from "../lib/tauri";
-import type {
-  AiDiagnosisReport,
-  DiagnosticDigest,
-  DiagnosticFinding,
-  Severity,
-} from "../types/systrim";
+import type { DiagnosticFinding, Severity } from "../types/systrim";
 import { Badge, type BadgeTone } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/EmptyState";
@@ -116,8 +112,12 @@ export function DiagnosticsView({
   onJumpToRule,
 }: DiagnosticsViewProps) {
   const [days, setDays] = useState<number>(30);
-  const [digest, setDigest] = useState<DiagnosticDigest | null>(null);
-  const [aiReport, setAiReport] = useState<AiDiagnosisReport | null>(null);
+  const {
+    diagnosticDigest: digest,
+    setDiagnosticDigest: setDigest,
+    diagnosticAiReport: aiReport,
+    setDiagnosticAiReport: setAiReport,
+  } = useScanCache();
   const [scanning, setScanning] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);

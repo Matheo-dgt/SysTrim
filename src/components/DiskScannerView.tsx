@@ -6,8 +6,9 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
+import { useScanCache } from "../context/ScanCacheContext";
 import { cleanDiskTarget, scanDisk } from "../lib/tauri";
-import type { DiskCategory, DiskScanReport } from "../types/systrim";
+import type { DiskCategory } from "../types/systrim";
 import { Badge, type BadgeTone } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/EmptyState";
@@ -39,7 +40,7 @@ const CATEGORY_META: Record<
 
 export function DiskScannerView() {
   const [includeDev, setIncludeDev] = useState(true);
-  const [report, setReport] = useState<DiskScanReport | null>(null);
+  const { diskReport: report, setDiskReport: setReport } = useScanCache();
   const [categoryFilter, setCategoryFilter] = useState<DiskCategory | "all">(
     "all"
   );

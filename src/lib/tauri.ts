@@ -21,7 +21,7 @@ import type {
   Snapshot,
   SystemInfo,
   TelemetryHistoryResponse,
-  UnifiedCorrelationReport,
+  UnifiedCorrelationBundle,
   VampireReport,
 } from "../types/systrim";
 
@@ -1149,63 +1149,78 @@ export async function getTelemetryHistory(
   };
 }
 
-export async function runUnifiedCorrelation(): Promise<UnifiedCorrelationReport> {
+export async function runUnifiedCorrelation(): Promise<UnifiedCorrelationBundle> {
   if (isTauriRuntime()) {
-    return invoke<UnifiedCorrelationReport>("run_unified_correlation");
+    return invoke<UnifiedCorrelationBundle>("run_unified_correlation");
   }
-  await new Promise((r) => setTimeout(r, 600));
+  const [health, security, diagnostics, disk] = await Promise.all([
+    getHealthReport(),
+    runSecurityAudit(),
+    scanDiagnostics(30),
+    scanDisk(false),
+  ]);
   return {
-    generated_at: new Date().toISOString(),
-    unified_score: 76,
-    overall_verdict:
-      "2 corrélations multi-modules détectées : la pile graphique et la maintenance logicielle méritent une action.",
-    modules_summary: {
-      health_score: 84,
-      security_score: 79,
-      critical_log_clusters: 1,
-      reclaimable_mb: 1420,
-      old_drivers_count: 2,
-      outdated_packages_count: 4,
-    },
-    incidents: [
-      {
-        id: "corr-gpu-stack",
-        title: "Instabilité ou surcharge de la pile graphique (GPU)",
-        severity: "critical",
-        summary:
-          "4 signaux convergents détectés autour de votre carte graphique.",
-        root_cause:
-          "Un pilote graphique daté combiné à des erreurs vidéo, une chauffe ou un cache de shaders corrompu provoque des micro-freezes ou chutes de FPS.",
-        signals: [
-          {
-            module: "security",
-            label: "Pilote graphique obsolète",
-            value: "NVIDIA GeForce RTX 4070 (24 mois)",
-          },
-          {
-            module: "diagnostics",
-            label: "Erreurs graphiques dans les logs",
-            value: "4 événement(s) nvlddmkm",
-          },
-          {
-            module: "health",
-            label: "Température GPU élevée",
-            value: "86 °C en charge",
-          },
-          {
-            module: "disk",
-            label: "Cache shaders volumineux",
-            value: "910 Mo accumulés",
-          },
-        ],
-        recommended_actions: [
-          "Mettre à jour le pilote graphique depuis l'onglet Sécurité & Pilotes.",
-          "Purger le cache de shaders GPU depuis le Scanner disque.",
-          "Surveiller la courbe GPU dans Bilan de santé.",
-        ],
-        target_tab: "security",
+    report: {
+      generated_at: new Date().toISOString(),
+      unified_score: 76,
+      overall_verdict:
+        "2 corrélations multi-modules détectées : la pile graphique et la maintenance logicielle méritent une action.",
+      modules_summary: {
+        health_score: health.health_score,
+        security_score: security.security_score,
+        critical_log_clusters: diagnostics.clusters.filter(
+          (c) => !c.known_noise && c.severity === "critical"
+        ).length,
+        reclaimable_mb: Math.round(
+          disk.total_reclaimable_bytes / (1024 * 1024)
+        ),
+        old_drivers_count: security.drivers.filter((d) => d.is_old).length,
+        outdated_packages_count: security.outdated_packages.length,
       },
-    ],
+      incidents: [
+        {
+          id: "corr-gpu-stack",
+          title: "Instabilité ou surcharge de la pile graphique (GPU)",
+          severity: "critical",
+          summary:
+            "4 signaux convergents détectés autour de votre carte graphique.",
+          root_cause:
+            "Un pilote graphique daté combiné à des erreurs vidéo, une chauffe ou un cache de shaders corrompu provoque des micro-freezes ou chutes de FPS.",
+          signals: [
+            {
+              module: "security",
+              label: "Pilote graphique obsolète",
+              value: "NVIDIA GeForce RTX 4070 (24 mois)",
+            },
+            {
+              module: "diagnostics",
+              label: "Erreurs graphiques dans les logs",
+              value: "4 événement(s) nvlddmkm",
+            },
+            {
+              module: "health",
+              label: "Température GPU élevée",
+              value: "86 °C en charge",
+            },
+            {
+              module: "disk",
+              label: "Cache shaders volumineux",
+              value: "910 Mo accumulés",
+            },
+          ],
+          recommended_actions: [
+            "Mettre à jour le pilote graphique depuis l'onglet Sécurité & Pilotes.",
+            "Purger le cache de shaders GPU depuis le Scanner disque.",
+            "Surveiller la courbe GPU dans Bilan de santé.",
+          ],
+          target_tab: "security",
+        },
+      ],
+    },
+    health,
+    security,
+    diagnostics,
+    disk,
   };
 }
 

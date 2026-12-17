@@ -749,6 +749,12 @@ export async function runSecurityAudit(): Promise<SecurityAuditReport> {
           port: 445,
           process_name: "System",
           exposed_externally: true,
+          risk_level: "critical_exposed",
+          service_hint: "SMB / Partage de fichiers Windows",
+          risk_reason:
+            "Port 445 exposé sur tout le réseau : cible privilégiée des ransomwares et attaques latérales. Inutile sur un PC sans partage de fichiers.",
+          can_block: true,
+          blocked_by_systrim: false,
         },
         {
           protocol: "TCP",
@@ -756,6 +762,12 @@ export async function runSecurityAudit(): Promise<SecurityAuditReport> {
           port: 11434,
           process_name: "ollama",
           exposed_externally: false,
+          risk_level: "safe_local",
+          service_hint: "Service applicatif",
+          risk_reason:
+            "Écoute uniquement sur la boucle locale (127.0.0.1 / ::1) : non joignable depuis l'extérieur.",
+          can_block: false,
+          blocked_by_systrim: false,
         },
         {
           protocol: "TCP",
@@ -763,6 +775,12 @@ export async function runSecurityAudit(): Promise<SecurityAuditReport> {
           port: 1420,
           process_name: "node",
           exposed_externally: false,
+          risk_level: "safe_local",
+          service_hint: "Service applicatif",
+          risk_reason:
+            "Écoute uniquement sur la boucle locale (127.0.0.1 / ::1) : non joignable depuis l'extérieur.",
+          can_block: false,
+          blocked_by_systrim: false,
         },
       ],
     };
@@ -823,6 +841,12 @@ export async function runSecurityAudit(): Promise<SecurityAuditReport> {
         port: 11434,
         process_name: "ollama",
         exposed_externally: false,
+        risk_level: "safe_local",
+        service_hint: "Service applicatif",
+        risk_reason:
+          "Écoute uniquement sur la boucle locale (127.0.0.1 / ::1) : non joignable depuis l'extérieur.",
+        can_block: false,
+        blocked_by_systrim: false,
       },
     ],
   };

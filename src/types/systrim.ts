@@ -191,12 +191,19 @@ export interface DriverUpdateResult {
   message: string;
 }
 
+export type PortRiskLevel = "critical_exposed" | "warn_exposed" | "safe_local";
+
 export interface ListeningPort {
   protocol: string;
   address: string;
   port: number;
   process_name: string;
   exposed_externally: boolean;
+  risk_level: PortRiskLevel;
+  service_hint: string;
+  risk_reason: string;
+  can_block: boolean;
+  blocked_by_systrim: boolean;
 }
 
 export interface SecurityAuditReport {

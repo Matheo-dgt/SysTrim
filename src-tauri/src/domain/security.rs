@@ -59,6 +59,14 @@ pub struct DriverUpdateResult {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PortRiskLevel {
+    CriticalExposed,
+    WarnExposed,
+    SafeLocal,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListeningPort {
     pub protocol: String,
@@ -66,6 +74,11 @@ pub struct ListeningPort {
     pub port: u16,
     pub process_name: String,
     pub exposed_externally: bool,
+    pub risk_level: PortRiskLevel,
+    pub service_hint: String,
+    pub risk_reason: String,
+    pub can_block: bool,
+    pub blocked_by_systrim: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -166,6 +179,126 @@ pub fn parse_winget_upgrade_output(stdout: &str) -> Vec<OutdatedPackage> {
     results
 }
 
+/// Ports vitaux réseau qui ne doivent jamais être bloqués en entrée/sortie par erreur.
+pub fn is_protected_firewall_port(port: u16) -> bool {
+    matches!(port, 53 | 67 | 68 | 546 | 547)
+}
+
+/// Classification cybersécurité d'un port en écoute (Rouge = exposé risqué / inutile, Orange = LAN à vérifier, Vert = local uniquement).
+pub fn classify_listening_port(
+    protocol: String,
+    address: String,
+    port: u16,
+    process_name: String,
+    blocked_by_systrim: bool,
+) -> ListeningPort {
+    let addr_trim = address.trim();
+    let exposed_externally = matches!(addr_trim, "0.0.0.0" | "::" | "*" | "[::]")
+        || (!addr_trim.starts_with("127.")
+            && addr_trim != "::1"
+            && addr_trim != "[::1]"
+            && !addr_trim.eq_ignore_ascii_case("localhost"));
+
+    let (service_hint, critical_reason, warn_reason): (&str, Option<&str>, &str) = match port {
+        445 => (
+            "SMB / Partage de fichiers Windows",
+            Some("Port 445 exposé sur tout le réseau : cible privilégiée des ransomwares et attaques latérales. Inutile sur un PC sans partage de fichiers."),
+            "SMB local uniquement.",
+        ),
+        135 => (
+            "Microsoft RPC (Endpoint Mapper)",
+            Some("Port RPC 135 exposé sur le réseau : surface d'attaque Windows classique inutilement joignable depuis le LAN."),
+            "RPC local uniquement.",
+        ),
+        137..=139 => (
+            "NetBIOS (partage hérité)",
+            Some("Protocole NetBIOS hérité exposé sur le réseau : obsolète et exploitable pour la reconnaissance réseau."),
+            "NetBIOS local.",
+        ),
+        3389 => (
+            "RDP (Bureau à distance)",
+            Some("Bureau à distance (RDP) exposé : vecteur majeur d'intrusion par force brute si non protégé par VPN."),
+            "RDP local.",
+        ),
+        21 => (
+            "FTP (non chiffré)",
+            Some("Serveur FTP en clair exposé sur le réseau : identifiants et données transitent sans chiffrement."),
+            "FTP local.",
+        ),
+        23 => (
+            "Telnet (non chiffré)",
+            Some("Telnet exposé : protocole non chiffré critique, à fermer immédiatement."),
+            "Telnet local.",
+        ),
+        22 => (
+            "SSH (accès distant)",
+            Some("Serveur SSH exposé sur toutes les interfaces : vérifiez qu'il est indispensable et protégé par clé."),
+            "SSH local.",
+        ),
+        5900 => (
+            "VNC (contrôle d'écran)",
+            Some("Port VNC 5900 exposé : permet la prise de contrôle graphique à distance s'il est mal protégé."),
+            "VNC local.",
+        ),
+        5985 | 5986 => (
+            "WinRM (administration distante)",
+            Some("Administration PowerShell à distance (WinRM) exposée : inutile sur un poste personnel."),
+            "WinRM local.",
+        ),
+        2375 => (
+            "Docker API (non chiffrée)",
+            Some("API Docker TCP sans TLS exposée : équivaut à un accès administrateur/root complet sur la machine."),
+            "Docker local.",
+        ),
+        1433 | 3306 | 5432 | 6379 | 27017 => (
+            "Base de données (SQL / Redis / Mongo)",
+            Some("Base de données exposée sur le réseau au lieu de 127.0.0.1 : risque élevé d'exfiltration ou d'accès non autorisé."),
+            "Base de données locale (sécurisé).",
+        ),
+        80 | 443 | 3000 | 4200 | 5173 | 8000 | 8080 | 8443 => (
+            "Serveur Web / Dev",
+            None,
+            "Serveur web/développement accessible depuis le réseau local (LAN) : vérifiez si l'exposition externe est voulue.",
+        ),
+        5353 | 5355 => (
+            "Découverte réseau (mDNS / LLMNR)",
+            None,
+            "Service de découverte locale (mDNS/LLMNR) : normal sur un réseau domestique, à éviter sur Wi-Fi public.",
+        ),
+        _ => (
+            "Service applicatif",
+            None,
+            "Port exposé sur le réseau local : vérifiez que ce processus a réellement besoin d'accepter des connexions entrantes.",
+        ),
+    };
+
+    let (risk_level, risk_reason) = if !exposed_externally {
+        (
+            PortRiskLevel::SafeLocal,
+            "Écoute uniquement sur la boucle locale (127.0.0.1 / ::1) : non joignable depuis l'extérieur.".to_string(),
+        )
+    } else if let Some(crit) = critical_reason {
+        (PortRiskLevel::CriticalExposed, crit.to_string())
+    } else {
+        (PortRiskLevel::WarnExposed, warn_reason.to_string())
+    };
+
+    let can_block = exposed_externally && !is_protected_firewall_port(port);
+
+    ListeningPort {
+        protocol,
+        address,
+        port,
+        process_name,
+        exposed_externally,
+        risk_level,
+        service_hint: service_hint.to_string(),
+        risk_reason,
+        can_block,
+        blocked_by_systrim,
+    }
+}
+
 pub fn is_safe_package_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
@@ -250,5 +383,31 @@ Git                Git.Git             2.45.0    2.47.1     winget
     fn calculates_driver_age_in_months() {
         let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
         assert_eq!(calculate_age_months("2025-06-15", today), Some(18));
+    }
+
+    #[test]
+    fn classifies_exposed_and_local_ports_for_cyber_audit() {
+        let smb =
+            classify_listening_port("TCP".into(), "0.0.0.0".into(), 445, "System".into(), false);
+        assert_eq!(smb.risk_level, PortRiskLevel::CriticalExposed);
+        assert!(smb.can_block);
+
+        let local_db = classify_listening_port(
+            "TCP".into(),
+            "127.0.0.1".into(),
+            5432,
+            "postgres".into(),
+            false,
+        );
+        assert_eq!(local_db.risk_level, PortRiskLevel::SafeLocal);
+        assert!(!local_db.can_block);
+
+        let dev_lan =
+            classify_listening_port("TCP".into(), "0.0.0.0".into(), 5173, "node".into(), false);
+        assert_eq!(dev_lan.risk_level, PortRiskLevel::WarnExposed);
+        assert!(dev_lan.can_block);
+
+        let dns = classify_listening_port("UDP".into(), "0.0.0.0".into(), 53, "dns".into(), false);
+        assert!(!dns.can_block);
     }
 }

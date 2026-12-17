@@ -572,32 +572,114 @@ export function SecurityView() {
             </Panel>
           </section>
 
-          {/* 4. Listening Ports */}
+          {/* 4. Listening Ports — Cyber Audit View */}
           <section aria-labelledby="ports-heading">
-            <h3
-              id="ports-heading"
-              className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-ink"
-            >
-              <Globe className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
-              Ports réseau en écoute ({report.listening_ports.length})
-            </h3>
-            <Panel className="divide-y divide-line overflow-hidden">
-              {report.listening_ports.map((p, idx) => (
-                <div
-                  key={`${p.protocol}-${p.address}-${p.port}-${idx}`}
-                  className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-xs"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-mono font-semibold text-ink">
-                      {p.protocol} {p.address}:{p.port}
-                    </span>
-                    <span className="text-ink-muted">{p.process_name}</span>
-                  </div>
-                  <Badge tone={p.exposed_externally ? "warn" : "neutral"}>
-                    {p.exposed_externally ? "Exposé sur le réseau" : "Local uniquement"}
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <h3
+                id="ports-heading"
+                className="flex items-center gap-2 text-sm font-semibold text-ink"
+              >
+                <Globe className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
+                Ports réseau en écoute · Audit Cyber (
+                {report.listening_ports.length})
+              </h3>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {report.listening_ports.filter(
+                  (p) => p.risk_level === "critical_exposed"
+                ).length > 0 && (
+                  <Badge tone="danger" mono>
+                    {
+                      report.listening_ports.filter(
+                        (p) => p.risk_level === "critical_exposed"
+                      ).length
+                    }{" "}
+                    exposé(s) à risque
                   </Badge>
-                </div>
-              ))}
+                )}
+                {report.listening_ports.filter(
+                  (p) => p.risk_level === "warn_exposed"
+                ).length > 0 && (
+                  <Badge tone="warn" mono>
+                    {
+                      report.listening_ports.filter(
+                        (p) => p.risk_level === "warn_exposed"
+                      ).length
+                    }{" "}
+                    LAN à vérifier
+                  </Badge>
+                )}
+                <Badge tone="safe" mono>
+                  {
+                    report.listening_ports.filter(
+                      (p) => p.risk_level === "safe_local"
+                    ).length
+                  }{" "}
+                  local(aux)
+                </Badge>
+              </div>
+            </div>
+            <Panel className="divide-y divide-line overflow-hidden">
+              {report.listening_ports.map((p, idx) => {
+                const isCritical = p.risk_level === "critical_exposed";
+                const isWarn = p.risk_level === "warn_exposed";
+                return (
+                  <div
+                    key={`${p.protocol}-${p.address}-${p.port}-${idx}`}
+                    className={`flex flex-col gap-2 px-5 py-3.5 text-xs sm:flex-row sm:items-start sm:justify-between ${
+                      isCritical
+                        ? "border-l-2 border-l-danger bg-danger-soft/35"
+                        : isWarn
+                          ? "bg-warn-soft/20"
+                          : "bg-surface"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`font-mono font-semibold ${
+                            isCritical ? "text-danger" : "text-ink"
+                          }`}
+                        >
+                          {p.protocol} {p.address}:{p.port}
+                        </span>
+                        <Badge tone="neutral">{p.service_hint}</Badge>
+                        <span className="font-mono text-ink-muted">
+                          {p.process_name}
+                        </span>
+                      </div>
+                      <p
+                        className={`mt-1 max-w-[74ch] leading-relaxed ${
+                          isCritical ? "text-ink" : "text-ink-muted"
+                        }`}
+                      >
+                        {p.risk_reason}
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      {isCritical ? (
+                        <Badge tone="danger">
+                          <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                          Exposé · Risque élevé
+                        </Badge>
+                      ) : isWarn ? (
+                        <Badge tone="warn">
+                          <AlertTriangle
+                            className="h-3 w-3"
+                            aria-hidden="true"
+                          />
+                          Exposé LAN
+                        </Badge>
+                      ) : (
+                        <Badge tone="safe">
+                          <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                          Local uniquement
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </Panel>
           </section>
           {showDriverModal && (

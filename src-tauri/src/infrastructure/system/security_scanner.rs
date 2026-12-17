@@ -1,7 +1,7 @@
 use crate::domain::security::{
-    compute_security_score, is_protected_package_id, is_safe_package_id, CheckStatus, DriverInfo,
-    DriverUpdateResult, ListeningPort, OutdatedPackage, PackageDetails, SecurityAuditReport,
-    SecurityCheck,
+    classify_listening_port, compute_security_score, is_protected_package_id, is_safe_package_id,
+    CheckStatus, DriverInfo, DriverUpdateResult, ListeningPort, OutdatedPackage, PackageDetails,
+    PortRiskLevel, SecurityAuditReport, SecurityCheck,
 };
 use chrono::Utc;
 
@@ -807,8 +807,10 @@ if (-not $drivers) { '[]' } else { $drivers | ConvertTo-Json -Compress }"#;
 
 #[cfg(target_os = "windows")]
 fn collect_windows_listening_ports() -> Vec<ListeningPort> {
+    use serde::Deserialize;
+
     let script = r#"$conns = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-    Select-Object -First 30 |
+    Select-Object -First 35 |
     ForEach-Object {
         $proc = (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName
         [PSCustomObject]@{
@@ -816,10 +818,17 @@ fn collect_windows_listening_ports() -> Vec<ListeningPort> {
             address = $_.LocalAddress
             port = [int]$_.LocalPort
             process_name = if ($proc) { $proc } else { "PID $($_.OwningProcess)" }
-            exposed_externally = ($_.LocalAddress -eq '0.0.0.0' -or $_.LocalAddress -eq '::')
         }
     }
 if (-not $conns) { '[]' } else { $conns | ConvertTo-Json -Compress }"#;
+
+    #[derive(Deserialize)]
+    struct RawPort {
+        protocol: String,
+        address: String,
+        port: u16,
+        process_name: String,
+    }
 
     let Some(stdout) = run_powershell(script) else {
         return Vec::new();
@@ -828,17 +837,28 @@ if (-not $conns) { '[]' } else { $conns | ConvertTo-Json -Compress }"#;
         return Vec::new();
     }
 
-    let mut ports: Vec<ListeningPort> = if stdout.starts_with('[') {
+    let raw_ports: Vec<RawPort> = if stdout.starts_with('[') {
         serde_json::from_str(&stdout).unwrap_or_default()
     } else {
-        serde_json::from_str::<ListeningPort>(&stdout)
+        serde_json::from_str::<RawPort>(&stdout)
             .map(|p| vec![p])
             .unwrap_or_default()
     };
-    ports.sort_by(|a, b| {
-        b.exposed_externally
-            .cmp(&a.exposed_externally)
-            .then_with(|| a.port.cmp(&b.port))
+
+    let mut ports: Vec<ListeningPort> = raw_ports
+        .into_iter()
+        .map(|p| classify_listening_port(p.protocol, p.address, p.port, p.process_name, false))
+        .collect();
+
+    ports.sort_by_key(|p| {
+        (
+            match p.risk_level {
+                PortRiskLevel::CriticalExposed => 0,
+                PortRiskLevel::WarnExposed => 1,
+                PortRiskLevel::SafeLocal => 2,
+            },
+            p.port,
+        )
     });
     ports
 }
@@ -976,16 +996,26 @@ fn collect_linux_listening_ports() -> Vec<ListeningPort> {
         if cols.len() >= 5 {
             if let Some((addr, port_str)) = cols[4].rsplit_once(':') {
                 if let Ok(port) = port_str.parse::<u16>() {
-                    ports.push(ListeningPort {
-                        protocol: cols[0].to_uppercase(),
-                        address: addr.to_string(),
+                    ports.push(classify_listening_port(
+                        cols[0].to_uppercase(),
+                        addr.to_string(),
                         port,
-                        process_name: "service".into(),
-                        exposed_externally: addr == "0.0.0.0" || addr == "*" || addr == "[::]",
-                    });
+                        "service".into(),
+                        false,
+                    ));
                 }
             }
         }
     }
+    ports.sort_by_key(|p| {
+        (
+            match p.risk_level {
+                PortRiskLevel::CriticalExposed => 0,
+                PortRiskLevel::WarnExposed => 1,
+                PortRiskLevel::SafeLocal => 2,
+            },
+            p.port,
+        )
+    });
     ports
 }

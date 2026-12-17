@@ -206,6 +206,31 @@ export interface ListeningPort {
   blocked_by_systrim: boolean;
 }
 
+export type CveSeverity =
+  | "critical"
+  | "high"
+  | "medium"
+  | "low"
+  | "none"
+  | "unknown";
+
+export interface CveEntry {
+  id: string;
+  severity: CveSeverity;
+  cvss_score: number | null;
+  description: string;
+  reference_url: string;
+}
+
+export interface PackageVulnerabilityReport {
+  package_id: string;
+  name: string;
+  highest_severity: CveSeverity;
+  cves: CveEntry[];
+  ai_summary: string | null;
+  source: string;
+}
+
 export interface PortFirewallResult {
   protocol: string;
   port: number;

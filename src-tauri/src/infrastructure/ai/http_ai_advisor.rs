@@ -37,7 +37,7 @@ fn validate_ai_endpoint(endpoint: &str) -> Result<String, String> {
 }
 
 /// Appel HTTP unifié vers Ollama (local) ou toute API compatible OpenAI (pool partagé, URL validée).
-async fn request_json_completion(
+pub(crate) async fn request_json_completion(
     config: &AiConfig,
     system_prompt: &str,
     user_prompt: &str,

@@ -8,9 +8,10 @@ use crate::domain::performance::{
     BootAction, BootActionResult, BootProfileReport, ProcessKillResult, VampireReport,
 };
 use crate::domain::security::{
-    DriverUpdateResult, PackageDetails, PortFirewallResult, SecurityAuditReport,
+    DriverUpdateResult, OutdatedPackage, PackageDetails, PackageVulnerabilityReport,
+    PortFirewallResult, SecurityAuditReport,
 };
-use crate::infrastructure::ai::http_ai_advisor;
+use crate::infrastructure::ai::{cve_advisor, http_ai_advisor};
 use crate::infrastructure::persistence::json_snapshot_repository::JsonSnapshotRepository;
 use crate::infrastructure::persistence::memory_telemetry_buffer::query_history;
 use crate::infrastructure::persistence::toml_rule_catalog::TomlRuleCatalog;
@@ -160,6 +161,14 @@ pub async fn unblock_listening_port(
     tauri::async_runtime::spawn_blocking(move || unblock_listening_port_impl(&protocol, port))
         .await
         .map_err(|e| format!("Déblocage pare-feu interrompu : {e}"))?
+}
+
+#[tauri::command]
+pub async fn check_packages_vulnerabilities(
+    packages: Vec<OutdatedPackage>,
+    ai_config: Option<AiConfig>,
+) -> Result<Vec<PackageVulnerabilityReport>, String> {
+    cve_advisor::check_outdated_packages_vulnerabilities(packages, ai_config).await
 }
 
 #[tauri::command]

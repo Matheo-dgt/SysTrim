@@ -13,6 +13,7 @@ import type {
   DiskScanReport,
   HealthAiReport,
   HealthReport,
+  PackageVulnerabilityReport,
   SecurityAuditReport,
   UnifiedCorrelationBundle,
   UnifiedCorrelationReport,
@@ -29,6 +30,12 @@ interface ScanCacheContextValue {
   setHealthAiReport: Dispatch<SetStateAction<HealthAiReport | null>>;
   securityReport: SecurityAuditReport | null;
   setSecurityReport: Dispatch<SetStateAction<SecurityAuditReport | null>>;
+  packageVulns: Record<string, PackageVulnerabilityReport>;
+  setPackageVulns: Dispatch<
+    SetStateAction<Record<string, PackageVulnerabilityReport>>
+  >;
+  vulnsCheckedForTimestamp: string | null;
+  setVulnsCheckedForTimestamp: Dispatch<SetStateAction<string | null>>;
   diagnosticDigest: DiagnosticDigest | null;
   setDiagnosticDigest: Dispatch<SetStateAction<DiagnosticDigest | null>>;
   diagnosticAiReport: AiDiagnosisReport | null;
@@ -49,6 +56,12 @@ export function ScanCacheProvider({ children }: { children: ReactNode }) {
   );
   const [securityReport, setSecurityReport] =
     useState<SecurityAuditReport | null>(null);
+  const [packageVulns, setPackageVulns] = useState<
+    Record<string, PackageVulnerabilityReport>
+  >({});
+  const [vulnsCheckedForTimestamp, setVulnsCheckedForTimestamp] = useState<
+    string | null
+  >(null);
   const [diagnosticDigest, setDiagnosticDigest] =
     useState<DiagnosticDigest | null>(null);
   const [diagnosticAiReport, setDiagnosticAiReport] =
@@ -59,6 +72,8 @@ export function ScanCacheProvider({ children }: { children: ReactNode }) {
     setCorrelationReport(bundle.report);
     setHealthReport(bundle.health);
     setSecurityReport(bundle.security);
+    setPackageVulns({});
+    setVulnsCheckedForTimestamp(null);
     setDiagnosticDigest(bundle.diagnostics);
     setDiagnosticAiReport(null);
     setDiskReport(bundle.disk);
@@ -75,6 +90,10 @@ export function ScanCacheProvider({ children }: { children: ReactNode }) {
         setHealthAiReport,
         securityReport,
         setSecurityReport,
+        packageVulns,
+        setPackageVulns,
+        vulnsCheckedForTimestamp,
+        setVulnsCheckedForTimestamp,
         diagnosticDigest,
         setDiagnosticDigest,
         diagnosticAiReport,

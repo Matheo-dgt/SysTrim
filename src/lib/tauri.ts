@@ -15,6 +15,7 @@ import type {
   HealthAiReport,
   HealthReport,
   PackageDetails,
+  PortFirewallResult,
   ProcessKillResult,
   RuleStatus,
   SecurityAuditReport,
@@ -866,6 +867,44 @@ export async function uninstallPackage(packageId: string): Promise<string> {
   }
   await new Promise((r) => setTimeout(r, 600));
   return `Simulation : ${packageId} désinstallé avec succès.`;
+}
+
+export async function blockListeningPort(
+  protocol: string,
+  port: number
+): Promise<PortFirewallResult> {
+  if (isTauriRuntime()) {
+    return invoke<PortFirewallResult>("block_listening_port", {
+      protocol,
+      port,
+    });
+  }
+  await new Promise((r) => setTimeout(r, 350));
+  return {
+    protocol: protocol.toUpperCase(),
+    port,
+    blocked: true,
+    message: `Simulation : port ${protocol.toUpperCase()} ${port} bloqué en entrée via le pare-feu (déblocable en 1 clic).`,
+  };
+}
+
+export async function unblockListeningPort(
+  protocol: string,
+  port: number
+): Promise<PortFirewallResult> {
+  if (isTauriRuntime()) {
+    return invoke<PortFirewallResult>("unblock_listening_port", {
+      protocol,
+      port,
+    });
+  }
+  await new Promise((r) => setTimeout(r, 350));
+  return {
+    protocol: protocol.toUpperCase(),
+    port,
+    blocked: false,
+    message: `Simulation : règle pare-feu supprimée pour le port ${protocol.toUpperCase()} ${port}.`,
+  };
 }
 
 export async function updateDriver(deviceName: string): Promise<string> {

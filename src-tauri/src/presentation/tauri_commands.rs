@@ -7,7 +7,9 @@ use crate::domain::optimization::{ApplyReport, DiffItem, RuleStatus, Snapshot, S
 use crate::domain::performance::{
     BootAction, BootActionResult, BootProfileReport, ProcessKillResult, VampireReport,
 };
-use crate::domain::security::{DriverUpdateResult, PackageDetails, SecurityAuditReport};
+use crate::domain::security::{
+    DriverUpdateResult, PackageDetails, PortFirewallResult, SecurityAuditReport,
+};
 use crate::infrastructure::ai::http_ai_advisor;
 use crate::infrastructure::persistence::json_snapshot_repository::JsonSnapshotRepository;
 use crate::infrastructure::persistence::memory_telemetry_buffer::query_history;
@@ -21,8 +23,10 @@ use crate::infrastructure::system::performance_profiler::{
     terminate_vampire_process as terminate_vampire_process_impl,
 };
 use crate::infrastructure::system::security_scanner::{
-    inspect_package_details, install_driver_update_for_device, run_audit, trigger_driver_update,
-    uninstall_single_package, upgrade_single_package,
+    block_listening_port as block_listening_port_impl, inspect_package_details,
+    install_driver_update_for_device, run_audit, trigger_driver_update,
+    unblock_listening_port as unblock_listening_port_impl, uninstall_single_package,
+    upgrade_single_package,
 };
 use crate::infrastructure::system::{current_backend, current_os_family};
 
@@ -136,6 +140,26 @@ pub async fn install_driver_update(device_name: String) -> Result<DriverUpdateRe
     tauri::async_runtime::spawn_blocking(move || install_driver_update_for_device(&device_name))
         .await
         .map_err(|e| format!("Mise à jour pilote interrompue : {e}"))
+}
+
+#[tauri::command]
+pub async fn block_listening_port(
+    protocol: String,
+    port: u16,
+) -> Result<PortFirewallResult, String> {
+    tauri::async_runtime::spawn_blocking(move || block_listening_port_impl(&protocol, port))
+        .await
+        .map_err(|e| format!("Blocage pare-feu interrompu : {e}"))?
+}
+
+#[tauri::command]
+pub async fn unblock_listening_port(
+    protocol: String,
+    port: u16,
+) -> Result<PortFirewallResult, String> {
+    tauri::async_runtime::spawn_blocking(move || unblock_listening_port_impl(&protocol, port))
+        .await
+        .map_err(|e| format!("Déblocage pare-feu interrompu : {e}"))?
 }
 
 #[tauri::command]

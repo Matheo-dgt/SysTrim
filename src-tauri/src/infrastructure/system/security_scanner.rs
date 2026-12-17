@@ -1,7 +1,10 @@
+#[cfg(target_os = "windows")]
+use crate::domain::security::systrim_firewall_rule_name;
 use crate::domain::security::{
-    classify_listening_port, compute_security_score, is_protected_package_id, is_safe_package_id,
-    CheckStatus, DriverInfo, DriverUpdateResult, ListeningPort, OutdatedPackage, PackageDetails,
-    PortRiskLevel, SecurityAuditReport, SecurityCheck,
+    classify_listening_port, compute_security_score, is_protected_firewall_port,
+    is_protected_package_id, is_safe_package_id, normalize_firewall_protocol, CheckStatus,
+    DriverInfo, DriverUpdateResult, ListeningPort, OutdatedPackage, PackageDetails,
+    PortFirewallResult, PortRiskLevel, SecurityAuditReport, SecurityCheck,
 };
 use chrono::Utc;
 
@@ -175,6 +178,166 @@ pub fn uninstall_single_package(package_id: &str) -> Result<String, String> {
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         Err("OS non supporté.".into())
+    }
+}
+
+/// Bloque un port exposé en entrée via le pare-feu natif (Windows Defender Firewall / Linux UFW).
+/// Réversible en 1 clic via `unblock_listening_port` sans arrêter de service OS.
+pub fn block_listening_port(protocol: &str, port: u16) -> Result<PortFirewallResult, String> {
+    let proto = normalize_firewall_protocol(protocol).ok_or_else(|| {
+        "Protocole réseau invalide (seuls TCP et UDP sont pris en charge).".to_string()
+    })?;
+    if port == 0 || is_protected_firewall_port(port) {
+        return Err(format!(
+            "Sécurité : le port vital {port}/{proto} ne peut pas être bloqué."
+        ));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        let rule_name = systrim_firewall_rule_name(proto, port);
+        let name_arg = format!("name={rule_name}");
+        let proto_arg = format!("protocol={proto}");
+        let port_arg = format!("localport={port}");
+
+        // Supprime une éventuelle règle SysTrim existante pour rester idempotent
+        let _ = Command::new("netsh.exe")
+            .args(["advfirewall", "firewall", "delete", "rule", &name_arg])
+            .creation_flags(0x0800_0000)
+            .output();
+
+        let output = Command::new("netsh.exe")
+            .args([
+                "advfirewall",
+                "firewall",
+                "add",
+                "rule",
+                &name_arg,
+                "dir=in",
+                "action=block",
+                &proto_arg,
+                &port_arg,
+                "enable=yes",
+            ])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|e| format!("Impossible d'exécuter netsh.exe : {e}"))?;
+
+        if output.status.success() {
+            return Ok(PortFirewallResult {
+                protocol: proto.to_string(),
+                port,
+                blocked: true,
+                message: format!(
+                    "Port {proto} {port} bloqué en entrée par le pare-feu Windows (règle « {rule_name} »). Déblocable en 1 clic."
+                ),
+            });
+        }
+
+        let err_detail = format!(
+            "{} {}",
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        Err(format!(
+            "Droits administrateur requis pour ajouter une règle pare-feu sur le port {port}/{proto} (lancez SysTrim en administrateur). {err_detail}"
+        ))
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Command;
+        let spec = format!("{port}/{}", proto.to_ascii_lowercase());
+        let output = Command::new("ufw")
+            .args(["deny", "in", &spec])
+            .output()
+            .map_err(|_| {
+                format!("UFW indisponible : exécutez manuellement `sudo ufw deny in {spec}`.")
+            })?;
+        if output.status.success() {
+            return Ok(PortFirewallResult {
+                protocol: proto.to_string(),
+                port,
+                blocked: true,
+                message: format!("Port {spec} bloqué en entrée via UFW."),
+            });
+        }
+        Err(format!(
+            "Droits root requis : exécutez `sudo ufw deny in {spec}`."
+        ))
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Err("Pare-feu non pris en charge sur cet OS.".into())
+    }
+}
+
+/// Supprime la règle pare-feu créée par SysTrim pour un port donné (rollback 1 clic).
+pub fn unblock_listening_port(protocol: &str, port: u16) -> Result<PortFirewallResult, String> {
+    let proto = normalize_firewall_protocol(protocol)
+        .ok_or_else(|| "Protocole réseau invalide.".to_string())?;
+    if port == 0 {
+        return Err("Numéro de port invalide.".into());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        let rule_name = systrim_firewall_rule_name(proto, port);
+        let name_arg = format!("name={rule_name}");
+        let output = Command::new("netsh.exe")
+            .args(["advfirewall", "firewall", "delete", "rule", &name_arg])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|e| format!("Impossible d'exécuter netsh.exe : {e}"))?;
+
+        if output.status.success() {
+            return Ok(PortFirewallResult {
+                protocol: proto.to_string(),
+                port,
+                blocked: false,
+                message: format!(
+                    "Règle pare-feu « {rule_name} » supprimée : le port {proto} {port} est débloqué."
+                ),
+            });
+        }
+        Err(format!(
+            "Droits administrateur requis pour supprimer la règle « {rule_name} » (lancez SysTrim en administrateur)."
+        ))
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Command;
+        let spec = format!("{port}/{}", proto.to_ascii_lowercase());
+        let output = Command::new("ufw")
+            .args(["delete", "deny", "in", &spec])
+            .output()
+            .map_err(|_| {
+                format!("UFW indisponible : exécutez `sudo ufw delete deny in {spec}`.")
+            })?;
+        if output.status.success() {
+            return Ok(PortFirewallResult {
+                protocol: proto.to_string(),
+                port,
+                blocked: false,
+                message: format!("Règle UFW supprimée pour le port {spec}."),
+            });
+        }
+        Err(format!(
+            "Droits root requis : exécutez `sudo ufw delete deny in {spec}`."
+        ))
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Err("Pare-feu non pris en charge sur cet OS.".into())
     }
 }
 
@@ -806,9 +969,33 @@ if (-not $drivers) { '[]' } else { $drivers | ConvertTo-Json -Compress }"#;
 }
 
 #[cfg(target_os = "windows")]
+fn collect_windows_systrim_blocked_ports() -> std::collections::HashSet<(String, u16)> {
+    let mut blocked = std::collections::HashSet::new();
+    let script = r#"Get-NetFirewallRule -DisplayName 'SysTrim_Block_*' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Enabled -eq 'True' } |
+    Select-Object -ExpandProperty DisplayName"#;
+
+    let Some(stdout) = run_powershell(script) else {
+        return blocked;
+    };
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("SysTrim_Block_") {
+            if let Some((proto, port_str)) = rest.split_once('_') {
+                if let Ok(port) = port_str.parse::<u16>() {
+                    blocked.insert((proto.to_ascii_uppercase(), port));
+                }
+            }
+        }
+    }
+    blocked
+}
+
+#[cfg(target_os = "windows")]
 fn collect_windows_listening_ports() -> Vec<ListeningPort> {
     use serde::Deserialize;
 
+    let blocked_set = collect_windows_systrim_blocked_ports();
     let script = r#"$conns = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
     Select-Object -First 35 |
     ForEach-Object {
@@ -847,7 +1034,10 @@ if (-not $conns) { '[]' } else { $conns | ConvertTo-Json -Compress }"#;
 
     let mut ports: Vec<ListeningPort> = raw_ports
         .into_iter()
-        .map(|p| classify_listening_port(p.protocol, p.address, p.port, p.process_name, false))
+        .map(|p| {
+            let is_blocked = blocked_set.contains(&(p.protocol.to_ascii_uppercase(), p.port));
+            classify_listening_port(p.protocol, p.address, p.port, p.process_name, is_blocked)
+        })
         .collect();
 
     ports.sort_by_key(|p| {

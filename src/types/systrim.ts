@@ -206,6 +206,13 @@ export interface ListeningPort {
   blocked_by_systrim: boolean;
 }
 
+export interface PortFirewallResult {
+  protocol: string;
+  port: number;
+  blocked: boolean;
+  message: string;
+}
+
 export interface SecurityAuditReport {
   generated_at: string;
   os_family: string;

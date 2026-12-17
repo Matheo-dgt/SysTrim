@@ -41,13 +41,46 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev
       - run: pnpm install --frozen-lockfile
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build & publish Tauri bundles
+        id: tauri_build
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: v__VERSION__
           releaseName: "SysTrim v__VERSION__"
-          releaseBody: "Cross-platform release for Windows and Linux. Always review dry-run changes before applying."
-          releaseDraft: true
+          releaseBody: |
+            ## SysTrim v__VERSION__ (Windows & Linux)
+
+            ### Windows (Zéro installation)
+            - **`SysTrim-Portable-Windows-x64.exe`** : fichier unique autonome — double-cliquez dessus, aucune installation requise (Windows 10/11).
+            - **`SysTrim_x64-setup.exe` / `.msi`** : installateur Windows classique avec raccourci menu Démarrer.
+
+            ### Linux
+            - **`.AppImage`** (portable) ou **`.deb`** (Debian/Ubuntu).
+          releaseDraft: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || false }}
           prerelease: false
           args: ${{ matrix.args }}
+
+      - name: Attach standalone portable Windows .exe to Release
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.tauri_build.outputs.releaseTag }}
+        run: |
+          $exe = "src-tauri/target/release/systrim.exe"
+          if (Test-Path $exe) {
+            Copy-Item $exe "SysTrim-Portable-Windows-x64.exe"
+            if ($env:RELEASE_TAG) {
+              gh release upload $env:RELEASE_TAG "SysTrim-Portable-Windows-x64.exe" --clobber
+            }
+          }
+
+      - name: Upload portable Windows .exe artifact
+        if: matrix.platform == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SysTrim-Portable-Windows-x64
+          path: SysTrim-Portable-Windows-x64.exe
+          if-no-files-found: ignore

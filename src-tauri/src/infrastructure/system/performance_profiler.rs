@@ -675,7 +675,7 @@ pub fn scan_vampire_processes() -> VampireReport {
 
     for (pid, proc_) in sys.processes() {
         let pid_u32 = pid.as_u32();
-        if pid_u32 == my_pid {
+        if pid_u32 == my_pid || proc_.parent().map(|p| p.as_u32()) == Some(my_pid) {
             continue;
         }
         let name = proc_.name().to_string_lossy().to_string();

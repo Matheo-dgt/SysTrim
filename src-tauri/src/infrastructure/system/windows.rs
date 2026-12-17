@@ -103,6 +103,14 @@ impl WindowsBackend {
         value_type: &str,
         value: &str,
     ) -> Result<(), PlatformError> {
+        if !matches!(hive, "HKCU" | "HKLM")
+            || path.trim().is_empty()
+            || value_name.trim().is_empty()
+        {
+            return Err(PlatformError::CommandFailed(
+                "Sécurité : cible registre invalide ou incomplète.".into(),
+            ));
+        }
         let full_key = format!("{hive}\\{path}");
         if value == "unset" {
             let _ = Self::run_hidden("reg.exe", &["delete", &full_key, "/v", value_name, "/f"]);

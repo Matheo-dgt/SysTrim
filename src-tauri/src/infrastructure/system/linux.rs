@@ -91,11 +91,23 @@ impl LinuxBackend {
                 Ok(())
             }
             "user_thumbnails" => {
-                let cache = dirs::cache_dir()
-                    .unwrap_or_else(|| PathBuf::from("."))
-                    .join("thumbnails");
-                if cache.exists() {
-                    fs::remove_dir_all(&cache)?;
+                let Some(base) = dirs::cache_dir() else {
+                    return Err(PlatformError::CommandFailed(
+                        "Impossible de localiser XDG_CACHE_HOME : nettoyage annulé par sécurité."
+                            .into(),
+                    ));
+                };
+                let cache = base.join("thumbnails");
+                if let Ok(meta) = fs::symlink_metadata(&cache) {
+                    if meta.file_type().is_symlink() {
+                        return Err(PlatformError::CommandFailed(
+                            "Sécurité : le dossier thumbnails est un lien symbolique et ne sera pas supprimé."
+                                .into(),
+                        ));
+                    }
+                    if meta.is_dir() {
+                        fs::remove_dir_all(&cache)?;
+                    }
                 }
                 Ok(())
             }
